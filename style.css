@@ -230,7 +230,7 @@ button {
   flex-shrink: 0;
 }
 
-.sidebar-close {
+.sidebar .sidebar-close {
   display: none;
   width: 34px;
   height: 34px;
@@ -1540,7 +1540,7 @@ button {
     transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s;
   }
 
-  .sidebar-close { display: grid; }
+  .sidebar .sidebar-close { display: grid; }
 
   .sidebar-backdrop {
     display: block;
