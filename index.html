@@ -8,7 +8,7 @@
   <meta name="description" content="매일 아침 새로 공개되는 신규 보안 취약점과 권고 사항을 정리한 보안 취약점 브리핑 아카이브입니다." />
   <title>Security Inform — 신규 보안 취약점 브리핑</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 4 6.5v9.2c0 7.2 5 12.4 12 14.3 7-1.9 12-7.1 12-14.3V6.5L16 2Z' fill='%230ea5e9'/%3E%3Cpath d='m10.5 16.2 3.6 3.6 7.4-7.6' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./style.css?v=20261228a" />
+  <link rel="stylesheet" href="./style.css?v=20261228b" />
   <script>
     (function () {
       try {
@@ -57,7 +57,29 @@
     </div>
   </header>
 
+  <!-- Top navigation tabs -->
+  <nav class="tabbar" aria-label="콘텐츠 탭">
+    <div class="container tabbar-inner" role="tablist" aria-label="Security Inform 콘텐츠">
+      <button id="tab-briefing" class="tab is-active" type="button" role="tab" aria-selected="true" aria-controls="view-briefing" data-tab="briefing">
+        <span class="tab-icon" aria-hidden="true">🛡️</span>
+        <span class="tab-label">취약점 브리핑</span>
+        <span class="tab-count" id="tab-count-briefing">51건</span>
+      </button>
+      <button id="tab-types" class="tab" type="button" role="tab" aria-selected="false" aria-controls="view-types" data-tab="types" tabindex="-1">
+        <span class="tab-icon" aria-hidden="true">📘</span>
+        <span class="tab-label">오펜스 유형</span>
+        <span class="tab-count" id="tab-count-types">9건</span>
+      </button>
+      <button id="tab-cases" class="tab" type="button" role="tab" aria-selected="false" aria-controls="view-cases" data-tab="cases" tabindex="-1">
+        <span class="tab-icon" aria-hidden="true">🔍</span>
+        <span class="tab-label">실무 분석 사례</span>
+        <span class="tab-count" id="tab-count-cases">11건</span>
+      </button>
+    </div>
+  </nav>
+
   <main class="container">
+    <div id="view-briefing" class="view" role="tabpanel" aria-labelledby="tab-briefing">
     <div class="layout">
       <!-- Left archive sidebar (date TOC) -->
       <aside id="archive-panel" class="sidebar" aria-label="날짜 목차">
@@ -96,7 +118,7 @@
           </div>
         </section>
 
-        <section class="toolbar" aria-label="검색 및 필터">
+        <section id="briefing-toolbar" class="toolbar" aria-label="검색 및 필터">
           <div class="search-wrap">
             <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
               <circle cx="11" cy="11" r="6.8"/>
@@ -186,6 +208,115 @@
         </nav>
       </div>
     </div>
+    </div>
+
+    <!-- View: 오펜스 유형 -->
+    <div id="view-types" class="view" role="tabpanel" aria-labelledby="tab-types" hidden>
+      <section class="hero hero-sub">
+        <div class="hero-kicker"><span class="pulse-dot" aria-hidden="true"></span>SOC PLAYBOOK</div>
+        <h1>오펜스 유형별 <span class="grad-text">탐지·대응 기준</span></h1>
+        <p class="hero-desc">관제 현장에서 반복적으로 마주치는 오펜스 유형을 정리했습니다. 카드를 누르면 공격 원리, QRadar 핵심 확인 항목, 정탐·오탐 판단 기준과 연결된 실무 분석 사례를 함께 볼 수 있습니다.</p>
+        <div class="stats" aria-live="polite">
+          <div class="stat"><span class="stat-value" id="stat-type-total">—</span><span class="stat-label">오펜스 유형</span></div>
+          <div class="stat"><span class="stat-value" id="stat-type-cases">—</span><span class="stat-label">연결된 실무 사례</span></div>
+          <div class="stat"><span class="stat-value" id="stat-type-cats">—</span><span class="stat-label">카테고리</span></div>
+          <div class="stat"><span class="stat-value stat-date" id="stat-type-latest">—</span><span class="stat-label">최근 수정</span></div>
+        </div>
+      </section>
+
+      <section class="toolbar soc-toolbar" aria-label="오펜스 유형 검색 및 필터">
+        <div class="search-wrap">
+          <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="6.8"/>
+            <path d="m20.2 20.2-4.3-4.3"/>
+          </svg>
+          <input id="type-search" type="search" inputmode="search" autocomplete="off" spellcheck="false"
+                 placeholder="오펜스 이름, 대응 우선순위, 본문 검색…" aria-label="오펜스 유형 검색" />
+          <button id="type-search-clear" class="search-clear" type="button" aria-label="검색어 지우기" hidden>×</button>
+        </div>
+        <div class="filter-row">
+          <div class="filter-group" role="group" aria-label="카테고리 필터">
+            <span class="filter-label">카테고리</span>
+            <div class="chips" id="type-chips">
+              <button class="chip is-active" type="button" data-cat="all" aria-pressed="true">전체</button>
+              <button class="chip" type="button" data-cat="FW" aria-pressed="false">FW</button>
+              <button class="chip" type="button" data-cat="WEB" aria-pressed="false">WEB</button>
+              <button class="chip" type="button" data-cat="VPN" aria-pressed="false">VPN</button>
+              <button class="chip" type="button" data-cat="MALWARE" aria-pressed="false">MALWARE</button>
+              <button class="chip" type="button" data-cat="DLP" aria-pressed="false">DLP</button>
+            </div>
+          </div>
+          <div class="results-meta">
+            <span id="type-result-count" aria-live="polite">불러오는 중…</span>
+            <button id="type-reset" class="link-btn" type="button" hidden>필터 초기화</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="types-feed" class="feed soc-feed" aria-label="오펜스 유형 목록">
+        <div class="state-box">
+          <div class="spinner" aria-hidden="true"></div>
+          <p>오펜스 유형 데이터를 불러오는 중…</p>
+        </div>
+      </section>
+    </div>
+
+    <!-- View: 실무 분석 사례 -->
+    <div id="view-cases" class="view" role="tabpanel" aria-labelledby="tab-cases" hidden>
+      <section class="hero hero-sub">
+        <div class="hero-kicker"><span class="pulse-dot" aria-hidden="true"></span>FIELD CASES</div>
+        <h1>실무 분석 <span class="grad-text">사례</span></h1>
+        <p class="hero-desc">실제 관제 현장에서 분석한 사례를 유형별로 정리했습니다. 판정과 대응 결과를 함께 보여주며, 각 사례가 어떤 오펜스 유형에서 비롯됐는지 연결해 볼 수 있습니다.</p>
+        <div class="stats" aria-live="polite">
+          <div class="stat"><span class="stat-value" id="stat-case-total">—</span><span class="stat-label">전체 사례</span></div>
+          <div class="stat"><span class="stat-value" id="stat-case-analyzing">—</span><span class="stat-label">분석 중</span></div>
+          <div class="stat"><span class="stat-value stat-high" id="stat-case-review">—</span><span class="stat-label">차단 우선 검토</span></div>
+          <div class="stat"><span class="stat-value stat-urgent" id="stat-case-blocked">—</span><span class="stat-label">기차단 · 차단 완료</span></div>
+        </div>
+      </section>
+
+      <section class="toolbar soc-toolbar" aria-label="실무 분석 사례 검색 및 필터">
+        <div class="search-wrap">
+          <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="6.8"/>
+            <path d="m20.2 20.2-4.3-4.3"/>
+          </svg>
+          <input id="case-search" type="search" inputmode="search" autocomplete="off" spellcheck="false"
+                 placeholder="사례 이름, 판정, 대응 결과, 본문 검색…" aria-label="실무 분석 사례 검색" />
+          <button id="case-search-clear" class="search-clear" type="button" aria-label="검색어 지우기" hidden>×</button>
+        </div>
+        <div class="filter-row">
+          <div class="filter-group" role="group" aria-label="카테고리 필터">
+            <span class="filter-label">카테고리</span>
+            <div class="chips" id="case-chips">
+              <button class="chip is-active" type="button" data-cat="all" aria-pressed="true">전체</button>
+              <button class="chip" type="button" data-cat="FW" aria-pressed="false">FW</button>
+              <button class="chip" type="button" data-cat="WEB" aria-pressed="false">WEB</button>
+              <button class="chip" type="button" data-cat="VPN" aria-pressed="false">VPN</button>
+              <button class="chip" type="button" data-cat="MALWARE" aria-pressed="false">MALWARE</button>
+              <button class="chip" type="button" data-cat="DLP" aria-pressed="false">DLP</button>
+            </div>
+          </div>
+          <div class="filter-group" role="group" aria-label="대응 결과 필터">
+            <span class="filter-label">대응 결과</span>
+            <div class="chips" id="case-result-chips">
+              <button class="chip is-active" type="button" data-result="all" aria-pressed="true">전체</button>
+            </div>
+          </div>
+          <div class="results-meta">
+            <span id="case-result-count" aria-live="polite">불러오는 중…</span>
+            <button id="case-reset" class="link-btn" type="button" hidden>필터 초기화</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="cases-feed" class="feed soc-feed" aria-label="실무 분석 사례 목록">
+        <div class="state-box">
+          <div class="spinner" aria-hidden="true"></div>
+          <p>실무 분석 사례 데이터를 불러오는 중…</p>
+        </div>
+      </section>
+    </div>
   </main>
 
   <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
@@ -218,6 +349,6 @@
     </div>
   </div>
 
-  <script src="./app.js?v=20261228a" defer></script>
+  <script src="./app.js?v=20261228b" defer></script>
 </body>
 </html>

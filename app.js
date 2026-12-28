@@ -9,6 +9,34 @@
   var PER_PAGE = 3;                 // date groups per page
   var DESKTOP_MQ = '(min-width: 960px)';
 
+  var TABS = ['briefing', 'types', 'cases'];
+  var SOC_CATS = ['FW', 'WEB', 'VPN', 'MALWARE', 'DLP'];
+  var PRIO_TONE = {
+    '선차단 후분석': 'urgent',
+    '신속 분석 후차단': 'high',
+    '정상 여부 판단': 'medium',
+    '정책 기반 대응': 'cisa',
+    '추가 조치 불필요': 'kisa'
+  };
+  var RESULT_TONE = {
+    '차단 완료': 'kisa',
+    '기차단': 'nvd',
+    '차단 우선 검토': 'high',
+    '분석 중': 'cisa',
+    '정상 처리': 'plain'
+  };
+  var VERDICT_TONE = {
+    '정탐': 'urgent',
+    '오탐': 'kisa',
+    '미확정': 'muted'
+  };
+  var RESULT_ORDER = ['분석 중', '차단 우선 검토', '기차단', '차단 완료', '정상 처리'];
+  var TITLES = {
+    briefing: 'Security Inform — 신규 보안 취약점 브리핑',
+    types: '오펜스 유형 — Security Inform',
+    cases: '실무 분석 사례 — Security Inform'
+  };
+
   var state = {
     dates: [],
     items: [],
@@ -22,7 +50,21 @@
     page: 1,
     drawerOpen: false,
     activeId: null,
-    lastFocused: null
+    lastFocused: null,
+    /* SOC views */
+    tab: 'briefing',
+    types: [],
+    cases: [],
+    typeById: {},
+    caseById: {},
+    socLoading: true,
+    socError: null,
+    typeQuery: '',
+    typeCategory: 'all',
+    caseQuery: '',
+    caseCategory: 'all',
+    caseResult: 'all',
+    modalKind: null               // 'v' | 'type' | 'case'
   };
 
   var el = {
@@ -66,7 +108,39 @@
     modalTitle: document.getElementById('modal-title'),
     modalMeta: document.getElementById('modal-meta'),
     modalSections: document.getElementById('modal-sections'),
-    modalClose: document.getElementById('modal-close')
+    modalClose: document.getElementById('modal-close'),
+    /* tabs + SOC views */
+    tabbar: document.querySelector('.tabbar'),
+    tabBriefing: document.getElementById('tab-briefing'),
+    tabTypes: document.getElementById('tab-types'),
+    tabCases: document.getElementById('tab-cases'),
+    tabCountBriefing: document.getElementById('tab-count-briefing'),
+    tabCountTypes: document.getElementById('tab-count-types'),
+    tabCountCases: document.getElementById('tab-count-cases'),
+    viewBriefing: document.getElementById('view-briefing'),
+    viewTypes: document.getElementById('view-types'),
+    viewCases: document.getElementById('view-cases'),
+    typeSearch: document.getElementById('type-search'),
+    typeSearchClear: document.getElementById('type-search-clear'),
+    typeChips: document.getElementById('type-chips'),
+    typeResultCount: document.getElementById('type-result-count'),
+    typeReset: document.getElementById('type-reset'),
+    typesFeed: document.getElementById('types-feed'),
+    caseSearch: document.getElementById('case-search'),
+    caseSearchClear: document.getElementById('case-search-clear'),
+    caseChips: document.getElementById('case-chips'),
+    caseResultChips: document.getElementById('case-result-chips'),
+    caseResultCount: document.getElementById('case-result-count'),
+    caseReset: document.getElementById('case-reset'),
+    casesFeed: document.getElementById('cases-feed'),
+    statTypeTotal: document.getElementById('stat-type-total'),
+    statTypeCases: document.getElementById('stat-type-cases'),
+    statTypeCats: document.getElementById('stat-type-cats'),
+    statTypeLatest: document.getElementById('stat-type-latest'),
+    statCaseTotal: document.getElementById('stat-case-total'),
+    statCaseAnalyzing: document.getElementById('stat-case-analyzing'),
+    statCaseReview: document.getElementById('stat-case-review'),
+    statCaseBlocked: document.getElementById('stat-case-blocked')
   };
 
   /* ---------- helpers ---------- */
@@ -186,7 +260,33 @@
         all.forEach(function (it) { if (it && it.id) state.byId[it.id] = it; });
         renderStats();
         render();
-        openFromHash();
+      });
+  }
+
+  function loadSocData() {
+    state.socLoading = true;
+    state.socError = null;
+    function getJson(file) {
+      return fetch(DATA_ROOT + file, { cache: 'no-cache' }).then(function (res) {
+        if (!res.ok) throw new Error(file + ' HTTP ' + res.status);
+        return res.json();
+      });
+    }
+    return Promise.all([getJson('offense-types.json'), getJson('soc-cases.json')])
+      .then(function (res) {
+        if (!Array.isArray(res[0])) throw new Error('offense-types.json 형식 오류');
+        if (!Array.isArray(res[1])) throw new Error('soc-cases.json 형식 오류');
+        state.types = res[0];
+        state.cases = res[1];
+        state.typeById = {};
+        state.caseById = {};
+        state.types.forEach(function (t) { if (t && t.id) state.typeById[t.id] = t; });
+        state.cases.forEach(function (c) { if (c && c.id) state.caseById[c.id] = c; });
+        state.socLoading = false;
+        renderSocStats();
+        buildCaseResultChips();
+        if (state.tab === 'types') renderTypes();
+        if (state.tab === 'cases') renderCases();
       });
   }
 
@@ -590,15 +690,26 @@
     );
   }
 
-  function openModal(id) {
+  function rememberFocus() {
+    if (el.modal.hidden || !state.lastFocused) state.lastFocused = document.activeElement;
+  }
+
+  function showModal() {
+    el.modal.hidden = false;
+    document.body.classList.add('modal-open');
+    el.modalPanel.scrollTop = 0;
+    var body = el.modalPanel.querySelector('.modal-body');
+    if (body) body.scrollTop = 0;
+    el.modalClose.focus({ preventScroll: true });
+  }
+
+  function openModal(id, opts) {
     var item = state.byId[id];
     if (!item) return;
+    setTab('briefing', { keepHash: true, scroll: false });
+    state.modalKind = 'v';
     state.activeId = id;
-    if (!el.modal.hidden && state.lastFocused) {
-      // already open; keep original focus target
-    } else {
-      state.lastFocused = document.activeElement;
-    }
+    rememberFocus();
 
     var parts = formatDateParts(item.date);
     el.modalBadges.innerHTML = badgeSeverity(item.severity) + badgeSource(item.source);
@@ -638,38 +749,589 @@
     }
     el.modalSections.innerHTML = sections.join('');
 
-    el.modal.hidden = false;
-    document.body.classList.add('modal-open');
-    el.modalPanel.scrollTop = 0;
-    var body = el.modalPanel.querySelector('.modal-body');
-    if (body) body.scrollTop = 0;
-    el.modalClose.focus({ preventScroll: true });
-
-    try {
-      history.replaceState(null, '', '#v=' + encodeURIComponent(id));
-    } catch (e) {}
+    showModal();
+    if (!opts || !opts.keepHash) writeHash('#v=' + encodeURIComponent(id));
   }
 
   function closeModal() {
     if (el.modal.hidden) return;
     el.modal.hidden = true;
     state.activeId = null;
+    state.modalKind = null;
     document.body.classList.remove('modal-open');
     if (state.lastFocused && typeof state.lastFocused.focus === 'function') {
       state.lastFocused.focus({ preventScroll: true });
     }
     state.lastFocused = null;
-    try {
-      history.replaceState(null, '', window.location.pathname + window.location.search);
-    } catch (e) {}
+    writeHash(hashForTab(state.tab));
   }
 
-  function openFromHash() {
-    var m = /[#&]v=([^&]+)/.exec(window.location.hash || '');
-    if (!m) return;
-    var id;
-    try { id = decodeURIComponent(m[1]); } catch (e) { return; }
-    if (id && state.byId[id]) openModal(id);
+  /* ---------- tabs & deep-link routing ---------- */
+
+  function hashForTab(tab) {
+    if (tab === 'briefing') return window.location.pathname + window.location.search;
+    return '#tab=' + tab;
+  }
+
+  function writeHash(hash) {
+    try { history.replaceState(null, '', hash); } catch (e) {}
+  }
+
+  function parseHash() {
+    var out = {};
+    var h = String(window.location.hash || '').replace(/^#/, '');
+    if (!h) return out;
+    h.split('&').forEach(function (part) {
+      var i = part.indexOf('=');
+      if (i === -1) return;
+      var k = part.slice(0, i);
+      var v = part.slice(i + 1);
+      try { out[decodeURIComponent(k)] = decodeURIComponent(v); } catch (e) { out[k] = v; }
+    });
+    return out;
+  }
+
+  function tabButtonOf(tab) {
+    if (tab === 'briefing') return el.tabBriefing;
+    if (tab === 'types') return el.tabTypes;
+    if (tab === 'cases') return el.tabCases;
+    return null;
+  }
+
+  function setTab(tab, opts) {
+    opts = opts || {};
+    if (TABS.indexOf(tab) === -1) tab = 'briefing';
+    var changed = state.tab !== tab;
+    state.tab = tab;
+
+    TABS.forEach(function (t) {
+      var btn = tabButtonOf(t);
+      if (!btn) return;
+      var active = t === tab;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      btn.tabIndex = active ? 0 : -1;
+    });
+
+    if (el.viewBriefing) el.viewBriefing.hidden = tab !== 'briefing';
+    if (el.viewTypes) el.viewTypes.hidden = tab !== 'types';
+    if (el.viewCases) el.viewCases.hidden = tab !== 'cases';
+    if (el.tocTrigger) el.tocTrigger.hidden = tab !== 'briefing';
+    if (tab !== 'briefing' && state.drawerOpen) closeDrawer(false);
+
+    if (tab === 'types' && changed) renderTypes();
+    if (tab === 'cases' && changed) { buildCaseResultChips(); renderCases(); }
+
+    document.title = TITLES[tab] || TITLES.briefing;
+
+    if (!opts.keepHash) writeHash(hashForTab(tab));
+    if (changed && opts.scroll !== false) {
+      try { window.scrollTo({ top: 0, behavior: 'auto' }); } catch (e) { window.scrollTo(0, 0); }
+    }
+  }
+
+  function routeFromHash() {
+    var p = parseHash();
+    var targetTab = TABS.indexOf(p.tab) !== -1 ? p.tab : 'briefing';
+    var openKind = null;
+    var openId = null;
+
+    if (p.v && state.byId[p.v]) { targetTab = 'briefing'; openKind = 'v'; openId = p.v; }
+    else if (p.type && state.typeById[p.type]) { targetTab = 'types'; openKind = 'type'; openId = p.type; }
+    else if (p.case && state.caseById[p.case]) { targetTab = 'cases'; openKind = 'case'; openId = p.case; }
+
+    setTab(targetTab, { keepHash: true, scroll: false });
+
+    if (openKind === 'v') openModal(openId, { keepHash: true });
+    else if (openKind === 'type') openTypeModal(openId, { keepHash: true });
+    else if (openKind === 'case') openCaseModal(openId, { keepHash: true });
+    else if (!el.modal.hidden) closeModal();
+  }
+
+  /* ---------- markdown renderer (escape-first, no raw HTML) ---------- */
+
+  function renderInlineText(text) {
+    var tokens = [];
+    var s = String(text == null ? '' : text).replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (m, label, url) {
+      var safe = safeUrl(url);
+      if (!safe) return label;
+      var idx = tokens.length;
+      tokens.push('<a href="' + esc(safe) + '" target="_blank" rel="noopener noreferrer">' + esc(label) + '</a>');
+      return '\u0000' + idx + '\u0000';
+    });
+    s = esc(s);
+    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/\u0000(\d+)\u0000/g, function (m, i) { return tokens[+i] || ''; });
+    return s;
+  }
+
+  function renderInline(raw) {
+    var parts = String(raw == null ? '' : raw).split(/(`[^`]+`)/);
+    var out = '';
+    parts.forEach(function (part) {
+      if (/^`[^`]+`$/.test(part)) {
+        out += '<code>' + esc(part.slice(1, -1)) + '</code>';
+      } else if (part) {
+        out += renderInlineText(part);
+      }
+    });
+    return out;
+  }
+
+  function renderMarkdown(md) {
+    var lines = String(md || '').replace(/\r\n/g, '\n').split('\n');
+    var n = lines.length;
+    var out = [];
+    var i = 0;
+
+    function isTableSep(s) {
+      return /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(s);
+    }
+    function isTableRow(s) { return s.indexOf('|') !== -1; }
+    function splitRow(s) {
+      var t = s.trim();
+      if (t.charAt(0) === '|') t = t.slice(1);
+      if (t.charAt(t.length - 1) === '|') t = t.slice(0, -1);
+      return t.split('|').map(function (c) { return c.trim(); });
+    }
+    function isBlockStart(idx) {
+      var l = lines[idx];
+      if (/^\s*$/.test(l)) return true;
+      if (/^\s*```/.test(l)) return true;
+      if (/^\s*#{1,6}\s+/.test(l)) return true;
+      if (/^\s*>/.test(l)) return true;
+      if (/^\s*[-*]\s+/.test(l)) return true;
+      if (/^\s*\d+\.\s+/.test(l)) return true;
+      if (isTableRow(l) && idx + 1 < n && isTableSep(lines[idx + 1])) return true;
+      return false;
+    }
+
+    while (i < n) {
+      var line = lines[i];
+      if (/^\s*$/.test(line)) { i++; continue; }
+
+      var fm = /^\s*```(.*)$/.exec(line);
+      if (fm) {
+        var code = [];
+        i++;
+        while (i < n && !/^\s*```/.test(lines[i])) { code.push(lines[i]); i++; }
+        if (i < n) i++;
+        out.push('<pre class="md-pre"><code>' + esc(code.join('\n')) + '</code></pre>');
+        continue;
+      }
+
+      var hm = /^\s*(#{1,6})\s+(.*)$/.exec(line);
+      if (hm) {
+        var lvl = Math.min(hm[1].length + 1, 6);
+        out.push('<h' + lvl + ' class="md-h">' + renderInline(hm[2].trim()) + '</h' + lvl + '>');
+        i++;
+        continue;
+      }
+
+      if (isTableRow(line) && i + 1 < n && isTableSep(lines[i + 1])) {
+        var head = splitRow(line);
+        i += 2;
+        var rows = [];
+        while (i < n && isTableRow(lines[i]) && !/^\s*$/.test(lines[i])) {
+          rows.push(splitRow(lines[i]));
+          i++;
+        }
+        var th = head.map(function (c) { return '<th>' + renderInline(c) + '</th>'; }).join('');
+        var tb = rows.map(function (r) {
+          var cells = [];
+          for (var k = 0; k < head.length; k++) cells.push('<td>' + renderInline(r[k] || '') + '</td>');
+          return '<tr>' + cells.join('') + '</tr>';
+        }).join('');
+        out.push('<div class="md-table-wrap"><table class="md-table"><thead><tr>' + th + '</tr></thead><tbody>' + tb + '</tbody></table></div>');
+        continue;
+      }
+
+      if (/^\s*>/.test(line)) {
+        var q = [];
+        while (i < n && /^\s*>/.test(lines[i])) {
+          q.push(lines[i].replace(/^\s*>\s?/, ''));
+          i++;
+        }
+        var paras = q.join('\n').split(/\n\s*\n/).map(function (p) { return p.trim(); }).filter(Boolean);
+        out.push('<blockquote class="md-quote">' + paras.map(function (p) {
+          return '<p>' + renderInline(p.replace(/\n/g, ' ')) + '</p>';
+        }).join('') + '</blockquote>');
+        continue;
+      }
+
+      if (/^\s*[-*]\s+/.test(line)) {
+        var items = [];
+        while (i < n && /^\s*[-*]\s+/.test(lines[i])) {
+          items.push(lines[i].replace(/^\s*[-*]\s+/, ''));
+          i++;
+        }
+        out.push('<ul class="md-list">' + items.map(function (it) {
+          return '<li>' + renderInline(it) + '</li>';
+        }).join('') + '</ul>');
+        continue;
+      }
+
+      if (/^\s*\d+\.\s+/.test(line)) {
+        var oitems = [];
+        while (i < n && /^\s*\d+\.\s+/.test(lines[i])) {
+          oitems.push(lines[i].replace(/^\s*\d+\.\s+/, ''));
+          i++;
+        }
+        out.push('<ol class="md-list">' + oitems.map(function (it) {
+          return '<li>' + renderInline(it) + '</li>';
+        }).join('') + '</ol>');
+        continue;
+      }
+
+      var para = [line.trim()];
+      i++;
+      while (i < n && !isBlockStart(i)) { para.push(lines[i].trim()); i++; }
+      out.push('<p class="md-p">' + renderInline(para.join(' ')) + '</p>');
+    }
+
+    return out.join('\n');
+  }
+
+  /* ---------- SOC views: helpers ---------- */
+
+  var ICON_DOC = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.5h10.5L19 8v11.5H5z"/><path d="M15.5 4.5V8H19M8 12h8M8 15.5h6"/></svg>';
+  var ICON_CASE = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.6 15.6 4.4 4.4"/></svg>';
+  var ICON_ARROW = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+
+  function shortDate(dateStr) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr || '');
+    if (!m) return dateStr || '';
+    return m[1].slice(2) + '.' + m[2] + '.' + m[3];
+  }
+
+  function longDate(dateStr) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr || '');
+    if (!m) return dateStr || '—';
+    return m[1] + '.' + m[2] + '.' + m[3];
+  }
+
+  function displayTitle(item) {
+    var t = String((item && item.title) || '');
+    var m = /^\[[A-Za-z0-9]+\]\s*/.exec(t);
+    return m ? t.slice(m[0].length) : t;
+  }
+
+  function truncateText(s, max) {
+    s = String(s || '').trim();
+    if (s.length <= max) return s;
+    return s.slice(0, max - 1).replace(/\s+\S*$/, '') + '…';
+  }
+
+  function plainInline(s) {
+    return String(s || '')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function extractPreview(md) {
+    var lines = String(md || '').split('\n');
+    var i, l;
+    for (i = 0; i < lines.length; i++) {
+      l = lines[i].trim();
+      if (l.indexOf('|') === -1) continue;
+      var cells = l.split('|').slice(1, -1).map(function (c) { return c.trim(); });
+      if (cells.length >= 2 && /^공격\s*분류$/.test(cells[0]) && cells[1]) {
+        return truncateText(plainInline(cells[1]), 170);
+      }
+    }
+    var out = '';
+    var inCode = false;
+    for (i = 0; i < lines.length; i++) {
+      l = lines[i].trim();
+      if (/^```/.test(l)) { inCode = !inCode; continue; }
+      if (inCode || !l) continue;
+      if (/^#{1,6}\s/.test(l) || l.indexOf('|') !== -1 || /^>/.test(l) || /^---+$/.test(l)) continue;
+      var text = l.replace(/^[-*]\s+/, '').replace(/^\d+\.\s+/, '');
+      if (!text) continue;
+      out += (out ? ' ' : '') + plainInline(text);
+      if (out.length >= 90) break;
+    }
+    return truncateText(out, 170);
+  }
+
+  function badgeCat(cat) {
+    var key = String(cat || '').toLowerCase();
+    if (SOC_CATS.indexOf(String(cat)) === -1 && !key) key = 'unknown';
+    return '<span class="badge badge-cat badge-cat-' + esc(key) + '">' + esc(cat || '—') + '</span>';
+  }
+
+  function badgeTone(tone, text) {
+    return '<span class="badge badge-' + esc(tone || 'muted') + '">' + esc(text || '—') + '</span>';
+  }
+
+  function metaItem(label, value, opts) {
+    opts = opts || {};
+    return '<div class="meta-item' + (opts.wide ? ' meta-wide' : '') + '">' +
+      '<dt class="meta-label">' + esc(label) + '</dt>' +
+      '<dd class="meta-value' + (opts.mono ? ' mono' : '') + '">' + esc(value == null || value === '' ? '—' : value) + '</dd></div>';
+  }
+
+  function stateBoxHtml(kind, title, desc, resetAttr) {
+    if (kind === 'loading') {
+      return '<div class="state-box"><div class="spinner" aria-hidden="true"></div><p>' + esc(title) + '</p></div>';
+    }
+    if (kind === 'error') {
+      return '<div class="state-box state-error"><p class="state-title">' + esc(title) + '</p><p class="state-desc">' + esc(desc) + '</p></div>';
+    }
+    return '<div class="state-box"><p class="state-title">' + esc(title) + '</p><p class="state-desc">' + esc(desc) + '</p>' +
+      (resetAttr ? '<button class="btn-primary" type="button" ' + resetAttr + '>전체 보기</button>' : '') + '</div>';
+  }
+
+  /* ---------- SOC stats & filters ---------- */
+
+  function renderSocStats() {
+    var types = state.types;
+    var cases = state.cases;
+    if (el.statTypeTotal) el.statTypeTotal.textContent = types.length + '건';
+    if (el.statTypeCases) {
+      var linked = 0;
+      types.forEach(function (t) { linked += (t.related_case_ids || []).length; });
+      el.statTypeCases.textContent = linked + '건';
+    }
+    if (el.statTypeCats) {
+      var cats = {};
+      types.forEach(function (t) { if (t.category) cats[t.category] = true; });
+      el.statTypeCats.textContent = Object.keys(cats).length + '개';
+    }
+    if (el.statTypeLatest) {
+      var latest = '';
+      types.forEach(function (t) { if (t.last_edited && t.last_edited > latest) latest = t.last_edited; });
+      el.statTypeLatest.textContent = latest ? latest.replace(/-/g, '.') : '—';
+    }
+    if (el.statCaseTotal) el.statCaseTotal.textContent = cases.length + '건';
+    if (el.statCaseAnalyzing) el.statCaseAnalyzing.textContent = cases.filter(function (c) { return c.result === '분석 중'; }).length + '건';
+    if (el.statCaseReview) el.statCaseReview.textContent = cases.filter(function (c) { return c.result === '차단 우선 검토'; }).length + '건';
+    if (el.statCaseBlocked) el.statCaseBlocked.textContent = cases.filter(function (c) { return c.result === '기차단' || c.result === '차단 완료'; }).length + '건';
+  }
+
+  function buildCaseResultChips() {
+    if (!el.caseResultChips) return;
+    var counts = {};
+    state.cases.forEach(function (c) { if (c.result) counts[c.result] = (counts[c.result] || 0) + 1; });
+    var values = Object.keys(counts);
+    values.sort(function (a, b) {
+      var ia = RESULT_ORDER.indexOf(a), ib = RESULT_ORDER.indexOf(b);
+      if (ia === -1 && ib === -1) return a.localeCompare(b);
+      if (ia === -1) return 1;
+      if (ib === -1) return -1;
+      return ia - ib;
+    });
+    if (state.caseResult !== 'all' && !counts[state.caseResult]) state.caseResult = 'all';
+    var allActive = state.caseResult === 'all';
+    var html = ['<button class="chip' + (allActive ? ' is-active' : '') + '" type="button" data-result="all" aria-pressed="' + (allActive ? 'true' : 'false') + '">전체</button>'];
+    values.forEach(function (v) {
+      var active = state.caseResult === v;
+      html.push('<button class="chip' + (active ? ' is-active' : '') + '" type="button" data-result="' + esc(v) + '" aria-pressed="' + (active ? 'true' : 'false') + '">' +
+        esc(v) + ' <span class="chip-count">' + counts[v] + '</span></button>');
+    });
+    el.caseResultChips.innerHTML = html.join('');
+  }
+
+  function typeMatches(t) {
+    if (state.typeCategory !== 'all' && t.category !== state.typeCategory) return false;
+    var q = state.typeQuery.trim().toLowerCase();
+    if (!q) return true;
+    var tokens = q.split(/\s+/).filter(Boolean);
+    var hay = [t.title, t.priority, t.category, t.content_md].map(norm).join('\n');
+    return tokens.every(function (tok) { return hay.indexOf(tok) !== -1; });
+  }
+
+  function caseMatches(c) {
+    if (state.caseCategory !== 'all' && c.category !== state.caseCategory) return false;
+    if (state.caseResult !== 'all' && c.result !== state.caseResult) return false;
+    var q = state.caseQuery.trim().toLowerCase();
+    if (!q) return true;
+    var tokens = q.split(/\s+/).filter(Boolean);
+    var hay = [c.title, c.verdict, c.result, c.category, c.content_md].map(norm).join('\n');
+    return tokens.every(function (tok) { return hay.indexOf(tok) !== -1; });
+  }
+
+  /* ---------- SOC views: rendering ---------- */
+
+  function typeCardHtml(t) {
+    var n = (t.related_case_ids || []).length;
+    return (
+      '<article class="card soc-card" role="button" tabindex="0" data-type-id="' + esc(t.id) + '" data-cat="' + esc(t.category) + '" aria-label="' + esc(displayTitle(t)) + ' 자세히 보기">' +
+        '<div class="card-top">' +
+          badgeCat(t.category) +
+          badgeTone(PRIO_TONE[t.priority] || 'muted', t.priority) +
+          '<span class="card-date">' + esc(shortDate(t.last_edited)) + '</span>' +
+        '</div>' +
+        '<h3 class="card-title">' + esc(displayTitle(t)) + '</h3>' +
+        '<p class="card-summary">' + esc(extractPreview(t.content_md)) + '</p>' +
+        '<div class="card-foot">' + ICON_DOC +
+          '<span class="card-foot-text">연결된 실무 사례 ' + n + '건</span>' +
+          '<span class="card-more">자세히 →</span>' +
+        '</div>' +
+      '</article>'
+    );
+  }
+
+  function caseCardHtml(c) {
+    var parents = (c.related_type_ids || []).map(function (id) { return state.typeById[id]; }).filter(Boolean);
+    var parentText = parents.map(displayTitle).join(' · ');
+    return (
+      '<article class="card soc-card" role="button" tabindex="0" data-case-id="' + esc(c.id) + '" data-cat="' + esc(c.category) + '" aria-label="' + esc(displayTitle(c)) + ' 자세히 보기">' +
+        '<div class="card-top">' +
+          badgeCat(c.category) +
+          badgeTone(RESULT_TONE[c.result] || 'plain', c.result) +
+          badgeTone(VERDICT_TONE[c.verdict] || 'muted', c.verdict) +
+          '<span class="card-date">' + esc(shortDate(c.last_edited)) + '</span>' +
+        '</div>' +
+        '<h3 class="card-title">' + esc(displayTitle(c)) + '</h3>' +
+        '<p class="card-summary">' + esc(extractPreview(c.content_md)) + '</p>' +
+        '<div class="card-foot">' + ICON_DOC +
+          '<span class="card-foot-text">' + esc(parentText || '연결된 오펜스 유형 없음') + '</span>' +
+          '<span class="card-more">자세히 →</span>' +
+        '</div>' +
+      '</article>'
+    );
+  }
+
+  function renderTypes() {
+    if (!el.typesFeed) return;
+    if (state.socLoading) {
+      el.typesFeed.innerHTML = stateBoxHtml('loading', '오펜스 유형 데이터를 불러오는 중…');
+      return;
+    }
+    if (state.socError) {
+      el.typesFeed.innerHTML = stateBoxHtml('error', '데이터를 불러오지 못했습니다', '잠시 후 페이지를 새로고침해 주세요. (' + (state.socError.message || '알 수 없는 오류') + ')');
+      el.typeResultCount.textContent = '불러오기 실패';
+      return;
+    }
+    var matches = state.types.filter(typeMatches);
+    var total = state.types.length;
+    var hasFilter = state.typeQuery.trim() !== '' || state.typeCategory !== 'all';
+    el.typeResultCount.textContent = hasFilter ? matches.length + '건 · 전체 ' + total + '건' : '전체 ' + total + '건';
+    el.typeReset.hidden = !hasFilter;
+    el.typeSearchClear.hidden = state.typeQuery.length === 0;
+
+    if (!matches.length) {
+      el.typesFeed.innerHTML = stateBoxHtml('empty', '조건에 맞는 오펜스 유형이 없습니다', '검색어나 카테고리 필터를 바꿔 다시 확인해 보세요.', 'data-reset="types"');
+      return;
+    }
+    el.typesFeed.innerHTML = '<div class="cards soc-cards">' + matches.map(typeCardHtml).join('') + '</div>';
+  }
+
+  function renderCases() {
+    if (!el.casesFeed) return;
+    if (state.socLoading) {
+      el.casesFeed.innerHTML = stateBoxHtml('loading', '실무 분석 사례 데이터를 불러오는 중…');
+      return;
+    }
+    if (state.socError) {
+      el.casesFeed.innerHTML = stateBoxHtml('error', '데이터를 불러오지 못했습니다', '잠시 후 페이지를 새로고침해 주세요. (' + (state.socError.message || '알 수 없는 오류') + ')');
+      el.caseResultCount.textContent = '불러오기 실패';
+      return;
+    }
+    var matches = state.cases.filter(caseMatches);
+    var total = state.cases.length;
+    var hasFilter = state.caseQuery.trim() !== '' || state.caseCategory !== 'all' || state.caseResult !== 'all';
+    el.caseResultCount.textContent = hasFilter ? matches.length + '건 · 전체 ' + total + '건' : '전체 ' + total + '건';
+    el.caseReset.hidden = !hasFilter;
+    el.caseSearchClear.hidden = state.caseQuery.length === 0;
+
+    if (!matches.length) {
+      el.casesFeed.innerHTML = stateBoxHtml('empty', '조건에 맞는 실무 사례가 없습니다', '검색어나 필터를 바꿔 다시 확인해 보세요.', 'data-reset="cases"');
+      return;
+    }
+    el.casesFeed.innerHTML = '<div class="cards soc-cards">' + matches.map(caseCardHtml).join('') + '</div>';
+  }
+
+  /* ---------- SOC detail modals ---------- */
+
+  function relCasePillHtml(c) {
+    return '<button type="button" class="rel-pill" data-open-case="' + esc(c.id) + '">' +
+      badgeCat(c.category) +
+      '<span class="rel-pill-text">' + esc(displayTitle(c)) + '</span>' +
+      '<span class="rel-pill-meta">' + esc((c.result || '') + (c.verdict ? ' · ' + c.verdict : '')) + '</span>' +
+      ICON_ARROW + '</button>';
+  }
+
+  function relTypePillHtml(t) {
+    return '<button type="button" class="rel-pill" data-open-type="' + esc(t.id) + '">' +
+      badgeCat(t.category) +
+      '<span class="rel-pill-text">' + esc(displayTitle(t)) + '</span>' +
+      '<span class="rel-pill-meta">' + esc(t.priority || '') + '</span>' +
+      ICON_ARROW + '</button>';
+  }
+
+  function openTypeModal(id, opts) {
+    var t = state.typeById[id];
+    if (!t) return;
+    setTab('types', { keepHash: true, scroll: false });
+    state.modalKind = 'type';
+    state.activeId = id;
+    rememberFocus();
+
+    el.modalBadges.innerHTML = badgeCat(t.category) + badgeTone(PRIO_TONE[t.priority] || 'muted', t.priority);
+    el.modalTitle.textContent = displayTitle(t);
+
+    var linked = (t.related_case_ids || []).map(function (cid) { return state.caseById[cid]; }).filter(Boolean);
+    el.modalMeta.innerHTML = [
+      metaItem('카테고리', t.category, { mono: true }),
+      metaItem('대응 우선순위', t.priority || '—'),
+      metaItem('연결된 실무 사례', linked.length + '건'),
+      metaItem('최근 수정', longDate(t.last_edited))
+    ].join('');
+
+    var sections = [];
+    sections.push('<section class="detail-section md-section"><div class="md-body">' + renderMarkdown(t.content_md) + '</div></section>');
+    if (linked.length) {
+      sections.push(
+        '<section class="detail-section rel-section">' +
+          '<h3>' + ICON_CASE + '<span>연결된 실무 분석 사례</span></h3>' +
+          '<div class="rel-pills">' + linked.map(relCasePillHtml).join('') + '</div>' +
+        '</section>'
+      );
+    }
+    el.modalSections.innerHTML = sections.join('');
+
+    showModal();
+    if (!opts || !opts.keepHash) writeHash('#tab=types&type=' + encodeURIComponent(id));
+  }
+
+  function openCaseModal(id, opts) {
+    var c = state.caseById[id];
+    if (!c) return;
+    setTab('cases', { keepHash: true, scroll: false });
+    state.modalKind = 'case';
+    state.activeId = id;
+    rememberFocus();
+
+    el.modalBadges.innerHTML = badgeCat(c.category) + badgeTone(RESULT_TONE[c.result] || 'plain', c.result) + badgeTone(VERDICT_TONE[c.verdict] || 'muted', c.verdict);
+    el.modalTitle.textContent = displayTitle(c);
+
+    var parents = (c.related_type_ids || []).map(function (tid) { return state.typeById[tid]; }).filter(Boolean);
+    el.modalMeta.innerHTML = [
+      metaItem('판정', c.verdict || '—'),
+      metaItem('대응 결과', c.result || '—'),
+      metaItem('카테고리', c.category, { mono: true }),
+      metaItem('최근 수정', longDate(c.last_edited))
+    ].join('');
+
+    var sections = [];
+    sections.push('<section class="detail-section md-section"><div class="md-body">' + renderMarkdown(c.content_md) + '</div></section>');
+    if (parents.length) {
+      sections.push(
+        '<section class="detail-section rel-section">' +
+          '<h3>' + ICON_DOC + '<span>관련 오펜스 유형</span></h3>' +
+          '<div class="rel-pills">' + parents.map(relTypePillHtml).join('') + '</div>' +
+        '</section>'
+      );
+    }
+    el.modalSections.innerHTML = sections.join('');
+
+    showModal();
+    if (!opts || !opts.keepHash) writeHash('#tab=cases&case=' + encodeURIComponent(id));
   }
 
   /* ---------- theme ---------- */
@@ -895,9 +1557,121 @@
       openModal(card.dataset.id);
     });
 
+    /* tabs */
+    [el.tabBriefing, el.tabTypes, el.tabCases].forEach(function (btn) {
+      if (!btn) return;
+      btn.addEventListener('click', function () {
+        setTab(btn.getAttribute('data-tab'));
+      });
+    });
+    if (el.tabbar) {
+      el.tabbar.addEventListener('keydown', function (e) {
+        if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') return;
+        var idx = TABS.indexOf(state.tab);
+        if (e.key === 'ArrowRight') idx = (idx + 1) % TABS.length;
+        else if (e.key === 'ArrowLeft') idx = (idx - 1 + TABS.length) % TABS.length;
+        else if (e.key === 'Home') idx = 0;
+        else if (e.key === 'End') idx = TABS.length - 1;
+        e.preventDefault();
+        var next = TABS[idx];
+        setTab(next);
+        var nb = tabButtonOf(next);
+        if (nb) nb.focus();
+      });
+    }
+
+    /* SOC: 오펜스 유형 */
+    var typeTimer = null;
+    el.typeSearch.addEventListener('input', function () {
+      clearTimeout(typeTimer);
+      var val = el.typeSearch.value;
+      typeTimer = setTimeout(function () {
+        state.typeQuery = val;
+        renderTypes();
+      }, 80);
+    });
+    el.typeSearchClear.addEventListener('click', function () {
+      el.typeSearch.value = '';
+      state.typeQuery = '';
+      renderTypes();
+      el.typeSearch.focus();
+    });
+    el.typeChips.addEventListener('click', function (e) {
+      var chip = e.target.closest('.chip');
+      if (!chip) return;
+      state.typeCategory = chip.getAttribute('data-cat') || 'all';
+      setChips(el.typeChips, 'data-cat', state.typeCategory);
+      renderTypes();
+    });
+    el.typeReset.addEventListener('click', resetTypeFilters);
+    el.typesFeed.addEventListener('click', function (e) {
+      var reset = e.target.closest('[data-reset="types"]');
+      if (reset) { resetTypeFilters(); return; }
+      var card = e.target.closest('.soc-card[data-type-id]');
+      if (card) openTypeModal(card.getAttribute('data-type-id'));
+    });
+    el.typesFeed.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      var card = e.target.closest('.soc-card[data-type-id]');
+      if (!card) return;
+      e.preventDefault();
+      openTypeModal(card.getAttribute('data-type-id'));
+    });
+
+    /* SOC: 실무 분석 사례 */
+    var caseTimer = null;
+    el.caseSearch.addEventListener('input', function () {
+      clearTimeout(caseTimer);
+      var val = el.caseSearch.value;
+      caseTimer = setTimeout(function () {
+        state.caseQuery = val;
+        renderCases();
+      }, 80);
+    });
+    el.caseSearchClear.addEventListener('click', function () {
+      el.caseSearch.value = '';
+      state.caseQuery = '';
+      renderCases();
+      el.caseSearch.focus();
+    });
+    el.caseChips.addEventListener('click', function (e) {
+      var chip = e.target.closest('.chip');
+      if (!chip) return;
+      state.caseCategory = chip.getAttribute('data-cat') || 'all';
+      setChips(el.caseChips, 'data-cat', state.caseCategory);
+      renderCases();
+    });
+    el.caseResultChips.addEventListener('click', function (e) {
+      var chip = e.target.closest('.chip');
+      if (!chip) return;
+      state.caseResult = chip.getAttribute('data-result') || 'all';
+      buildCaseResultChips();
+      renderCases();
+    });
+    el.caseReset.addEventListener('click', resetCaseFilters);
+    el.casesFeed.addEventListener('click', function (e) {
+      var reset = e.target.closest('[data-reset="cases"]');
+      if (reset) { resetCaseFilters(); return; }
+      var card = e.target.closest('.soc-card[data-case-id]');
+      if (card) openCaseModal(card.getAttribute('data-case-id'));
+    });
+    el.casesFeed.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      var card = e.target.closest('.soc-card[data-case-id]');
+      if (!card) return;
+      e.preventDefault();
+      openCaseModal(card.getAttribute('data-case-id'));
+    });
+
     el.modalClose.addEventListener('click', closeModal);
     el.modal.addEventListener('click', function (e) {
       if (e.target && e.target.getAttribute && e.target.getAttribute('data-close') === 'true') closeModal();
+    });
+    el.modalSections.addEventListener('click', function (e) {
+      var casePill = e.target.closest('[data-open-case]');
+      if (casePill) { openCaseModal(casePill.getAttribute('data-open-case')); return; }
+      var typePill = e.target.closest('[data-open-type]');
+      if (typePill) openTypeModal(typePill.getAttribute('data-open-type'));
     });
 
     document.addEventListener('keydown', function (e) {
@@ -930,15 +1704,34 @@
         var tag = (document.activeElement && document.activeElement.tagName) || '';
         if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
           e.preventDefault();
-          el.search.focus();
-          el.search.select();
+          var input = state.tab === 'types' ? el.typeSearch : state.tab === 'cases' ? el.caseSearch : el.search;
+          input.focus();
+          input.select();
         }
       }
     });
 
     window.addEventListener('hashchange', function () {
-      if (el.modal.hidden) openFromHash();
+      routeFromHash();
     });
+  }
+
+  function resetTypeFilters() {
+    state.typeQuery = '';
+    state.typeCategory = 'all';
+    el.typeSearch.value = '';
+    setChips(el.typeChips, 'data-cat', 'all');
+    renderTypes();
+  }
+
+  function resetCaseFilters() {
+    state.caseQuery = '';
+    state.caseCategory = 'all';
+    state.caseResult = 'all';
+    el.caseSearch.value = '';
+    setChips(el.caseChips, 'data-cat', 'all');
+    buildCaseResultChips();
+    renderCases();
   }
 
   /* ---------- boot ---------- */
@@ -951,8 +1744,28 @@
     el.errorDetail.textContent = (err && err.message ? err.message : '알 수 없는 오류') + ' — 잠시 후 페이지를 새로고침해 주세요.';
   }
 
+  function boot() {
+    loadData()
+      .then(function () {
+        if (el.tabCountBriefing) el.tabCountBriefing.textContent = state.items.length + '건';
+        return loadSocData().then(function () {
+          if (el.tabCountTypes) el.tabCountTypes.textContent = state.types.length + '건';
+          if (el.tabCountCases) el.tabCountCases.textContent = state.cases.length + '건';
+        }, function (err) {
+          state.socLoading = false;
+          state.socError = err;
+          if (el.tabCountTypes) el.tabCountTypes.textContent = '—';
+          if (el.tabCountCases) el.tabCountCases.textContent = '—';
+        });
+      })
+      .then(function () {
+        routeFromHash();
+      })
+      .catch(showError);
+  }
+
   initTheme();
   bindEvents();
   updateSidebarInert();
-  loadData().catch(showError);
+  boot();
 })();
