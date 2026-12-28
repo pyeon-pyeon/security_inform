@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="theme-color" content="#070b12" />
+  <meta name="description" content="매일 아침 새로 공개되는 신규 보안 취약점과 권고 사항을 정리한 보안 취약점 브리핑 아카이브입니다." />
+  <title>Security Inform — 신규 보안 취약점 브리핑</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 4 6.5v9.2c0 7.2 5 12.4 12 14.3 7-1.9 12-7.1 12-14.3V6.5L16 2Z' fill='%230ea5e9'/%3E%3Cpath d='m10.5 16.2 3.6 3.6 7.4-7.6' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./style.css" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('si-theme');
+        if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="./" aria-label="Security Inform 홈">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="26" height="26" fill="none">
+            <path d="M16 2.5 4.5 6.8v8.6c0 6.9 4.8 12 11.5 13.9 6.7-1.9 11.5-7 11.5-13.9V6.8L16 2.5Z" fill="currentColor" opacity=".16"/>
+            <path d="M16 2.5 4.5 6.8v8.6c0 6.9 4.8 12 11.5 13.9 6.7-1.9 11.5-7 11.5-13.9V6.8L16 2.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+            <path d="m10.8 16.1 3.5 3.5 7-7.2" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">Security Inform</span>
+          <span class="brand-sub">신규 보안 취약점 브리핑</span>
+        </span>
+      </a>
+
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="라이트/다크 모드 전환" title="테마 전환">
+        <svg class="icon-sun" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4.2"/>
+          <path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"/>
+        </svg>
+        <svg class="icon-moon" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20.5 14.2A8.6 8.6 0 0 1 9.8 3.5a8.7 8.7 0 1 0 10.7 10.7Z"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div class="hero-kicker"><span class="pulse-dot" aria-hidden="true"></span>DAILY THREAT INTELLIGENCE</div>
+      <h1>매일 아침, 새로 떠오른<br class="br-mobile" /> <span class="grad-text">보안 취약점</span>을 한눈에.</h1>
+      <p class="hero-desc">KISA 보호나라, CISA KEV, NVD에서 확인한 신규 취약점과 실제 악용 동향을 정리합니다. 카드를 누르면 발생 원리부터 해결 방법까지 자세히 볼 수 있습니다.</p>
+      <div class="stats" id="stats" aria-live="polite">
+        <div class="stat"><span class="stat-value" id="stat-total">—</span><span class="stat-label">전체 항목</span></div>
+        <div class="stat"><span class="stat-value stat-urgent" id="stat-urgent">—</span><span class="stat-label">긴급</span></div>
+        <div class="stat"><span class="stat-value stat-high" id="stat-high">—</span><span class="stat-label">높음</span></div>
+        <div class="stat"><span class="stat-value" id="stat-days">—</span><span class="stat-label">브리핑 일수</span></div>
+        <div class="stat"><span class="stat-value stat-date" id="stat-latest">—</span><span class="stat-label">최신 업데이트</span></div>
+      </div>
+    </section>
+
+    <section class="toolbar" aria-label="검색 및 필터">
+      <div class="search-wrap">
+        <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="6.8"/>
+          <path d="m20.2 20.2-4.3-4.3"/>
+        </svg>
+        <input id="search" type="search" inputmode="search" autocomplete="off" spellcheck="false"
+               placeholder="제목, CVE 번호, 제품명, 요약 검색…" aria-label="취약점 검색" />
+        <button id="search-clear" class="search-clear" type="button" aria-label="검색어 지우기" hidden>×</button>
+      </div>
+      <div class="filter-row">
+        <div class="filter-group" role="group" aria-label="심각도 필터">
+          <span class="filter-label">심각도</span>
+          <div class="chips" id="severity-chips">
+            <button class="chip is-active" type="button" data-severity="all" aria-pressed="true">전체</button>
+            <button class="chip chip-urgent" type="button" data-severity="urgent" aria-pressed="false">긴급</button>
+            <button class="chip chip-high" type="button" data-severity="high" aria-pressed="false">높음</button>
+            <button class="chip chip-medium" type="button" data-severity="medium" aria-pressed="false">보통</button>
+          </div>
+        </div>
+        <div class="filter-group" role="group" aria-label="출처 필터">
+          <span class="filter-label">출처</span>
+          <div class="chips" id="source-chips">
+            <button class="chip is-active" type="button" data-source="all" aria-pressed="true">전체</button>
+            <button class="chip chip-kisa" type="button" data-source="KISA" aria-pressed="false">KISA</button>
+            <button class="chip chip-cisa" type="button" data-source="CISA KEV" aria-pressed="false">CISA KEV</button>
+            <button class="chip chip-nvd" type="button" data-source="NVD" aria-pressed="false">NVD</button>
+          </div>
+        </div>
+        <div class="results-meta">
+          <span id="result-count" aria-live="polite">불러오는 중…</span>
+          <button id="reset-filters" class="link-btn" type="button" hidden>필터 초기화</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="feed" class="feed" aria-label="취약점 목록">
+      <div id="loading" class="state-box">
+        <div class="spinner" aria-hidden="true"></div>
+        <p>브리핑 데이터를 불러오는 중…</p>
+      </div>
+      <div id="empty" class="state-box" hidden>
+        <p class="state-title">조건에 맞는 취약점이 없습니다</p>
+        <p class="state-desc">검색어나 필터를 바꿔 다시 확인해 보세요.</p>
+        <button id="empty-reset" class="btn-primary" type="button">전체 보기</button>
+      </div>
+      <div id="error" class="state-box state-error" hidden>
+        <p class="state-title">데이터를 불러오지 못했습니다</p>
+        <p class="state-desc" id="error-detail">잠시 후 페이지를 새로고침해 주세요.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p><strong>Security Inform</strong> — 매일 오전 8시 신규 보안 취약점 브리핑 아카이브</p>
+      <p class="footer-note">출처: KISA 보호나라 · CISA KEV · NVD. 각 항목의 정확한 내용은 원문 출처에서 확인하세요.</p>
+    </div>
+  </footer>
+
+  <!-- Detail modal -->
+  <div id="modal" class="modal" hidden>
+    <div class="modal-backdrop" data-close="true"></div>
+    <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="modal-title" tabindex="-1">
+      <div class="modal-head">
+        <div class="modal-badges" id="modal-badges"></div>
+        <button id="modal-close" class="icon-btn modal-close" type="button" aria-label="닫기">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6 6 18"/>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <h2 id="modal-title" class="modal-title"></h2>
+        <dl class="meta-grid" id="modal-meta"></dl>
+
+        <div class="detail-sections" id="modal-sections"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
