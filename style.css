@@ -1972,6 +1972,13 @@ button {
   vertical-align: top;
   color: var(--text-soft);
   border-top: 1px solid var(--border);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+/* 2-column key/value tables: keep the label column on one line */
+.detail-section .md-body .md-table:has(thead th:nth-child(2):last-child) td:first-child {
+  white-space: nowrap;
 }
 
 .detail-section .md-body .md-table tbody tr:first-child td { border-top: none; }
