@@ -165,7 +165,7 @@ YT_CLIENT_ID=... YT_CLIENT_SECRET=... YT_REFRESH_TOKEN=... \
 | `--out-dir DIR` | 출력 폴더 (기본 `shorts/out`, mp4·metadata.json·frames/ 생성) |
 | `--out PATH` | 최종 mp4 경로 직접 지정 |
 | `--voice NAME` | edge-tts 목소리 (기본 `ko-KR-InJoonNeural`, 예: `ko-KR-HyunsuMultilingualNeural`, `ko-KR-SunHiNeural`) |
-| `--rate +8%` / `--pitch +0Hz` | 말하기 속도 · 음높이 |
+| `--rate +14%` / `--pitch +0Hz` | 말하기 속도 · 음높이 (기본 `+14%`) |
 | `--audio FILE` | edge-tts 대신 사용할 나레이션 음성(mp3/wav) — 장면 길이는 음성 길이에 비례 배분 |
 | `--font PATH` | 한글 폰트 직접 지정 (기본: 시스템에서 자동 탐색) |
 | `--keep-temp` | 작업용 중간 파일(`out/_work`) 유지 |
@@ -183,7 +183,7 @@ YT_CLIENT_ID=... YT_CLIENT_SECRET=... YT_REFRESH_TOKEN=... \
   "severity_label": "높음",                           // (선택) 배지 문구 직접 지정
   "badge": "오늘의 30초 보안",
   "scenes": [
-    { "type": "hook",      "eyebrow": "…", "headline": "…\n…", "sub": "…", "caption": "…", "narration": "…" },
+    { "type": "hook",      "image": "assets/2026-12-28/scene1.png", "eyebrow": "…", "headline": "…\n…", "sub": "…", "caption": "…", "narration": "…" },
     { "type": "analogy",   "label": "…", "headline": "…", "quote": "…", "rows": [ { "chip": "정상", "tone": "ok", "text": "…" }, { "chip": "실제", "tone": "bad", "text": "…" } ], "caption": "…", "narration": "…" },
     { "type": "punchline", "label": "…", "headline": "…", "left_box": { "tag": "사용자 입력", "code": "username" }, "right_box": { "tag": "서버 명령", "code": "os.system()" }, "points": ["…", "…"], "caption": "…", "narration": "…" },
     { "type": "cve",       "label": "…", "cve": "CVE-2026-160555", "product": "…", "score": "9.8", "score_label": "…", "plain": "…", "caption": "…", "narration": "…" },
@@ -201,6 +201,7 @@ YT_CLIENT_ID=... YT_CLIENT_SECRET=... YT_REFRESH_TOKEN=... \
 ```
 
 - **`**강조**`** 로 감싼 부분은 강조 색으로 표시됩니다. `\n` 으로 줄바꿈을 직접 지정할 수 있습니다.
+- 장면에 **`"image"`** (예: `assets/2026-12-28/scene1.png`, `shorts/` 또는 대본 JSON 폴더 기준)를 넣으면 그 장면은 1080×1920 풀블리드 이미지 + 은은한 켄번즈 줌(1.0↔1.08, 장면마다 번갈아) + 상·하단 다크 스크림 위 고대비 배지·자막으로 렌더링됩니다. `"image"` 가 없는 장면은 기존 다크 카드 슬라이드로 폴백합니다.
 - 장면마다 `narration` 이 있으면 **장면별로 따로 음성을 합성**해 길이가 자동 동기화됩니다.
 - `caption` 은 화면 아래 자막 박스(비우면 숨김), `metadata` 는 `upload_youtube.py` 가 그대로 사용합니다.
 - 6장면 외 타입은 자동으로 `hook` 으로 대체됩니다.

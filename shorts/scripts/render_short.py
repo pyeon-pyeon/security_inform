@@ -7,7 +7,10 @@ render_short.py — security_inform 세로형(1080x1920) YouTube Shorts 자동 �
   없으면 data/YYYY-MM-DD.json (일일 브리핑)에서 가장 눈에 띄는 항목 1건을 골라 대본으로 변환합니다.
 - edge-tts 로 장면별 한국어 나레이션을 무료 생성합니다. (API 키 불필요)
   · edge-tts 를 못 쓰는 환경에서는 --audio <mp3|wav> 로 기존 나레이션 음성을 넣어 테스트할 수 있습니다.
-- Pillow 로 6장의 슬라이드(1080x1920)를 그리고, ffmpeg 로 H.264 + AAC mp4 (yuv420p, faststart) 로 합칩니다.
+- 장면에 "image" 가 있으면 1080x1920 풀블리드 이미지 + 부드러운 켄번즈 줌(ffmpeg zoompan) 위에
+  Pillow 로 그린 투명 오버레이(상·하단 다크 스크림 + 배지 + 큰 자막)를 합성합니다.
+  "image" 가 없는 장면은 기존의 또렷한 다크 카드 슬라이드로 폴백합니다.
+- Pillow 로 슬라이드/오버레이(1080x1920)를 그리고, ffmpeg 로 H.264 + AAC mp4 (yuv420p, faststart) 로 합칩니다.
 - metadata.json (제목·설명·태그·privacyStatus) 도 함께 출력합니다.
 
 사용 예:
@@ -73,6 +76,8 @@ AUDIO_LEAD = 0.25   # 장면 시작 후 나레이션 전 여백(초)
 AUDIO_TAIL = 0.35   # 나레이션 끝 후 여백(초)
 BAR_Y = 1832
 BAR_H = 20
+DEFAULT_RATE = "+14%"   # Shorts 용 경쾌한 말 속도 기본값
+IMAGE_ZOOM = 0.08       # 켄번즈 줌 폭 (1.0 ↔ 1.08)
 
 
 def log(msg: str) -> None:
@@ -701,6 +706,426 @@ def render_slide(scene: dict, idx: int, total: int, bank: FontBank, script: dict
 
 
 # ----------------------------------------------------------------------------
+# 이미지 장면 (풀블리드 로봇 일러스트 + 켄번즈 줌 + 투명 오버레이)
+# ----------------------------------------------------------------------------
+IMAGE_SUBTITLE_BOX = (56, 1534, 1024, 1716)
+
+
+def _draw_lines_outlined(draw, lines, box_x0, box_x1, y, font, sw, align, line_h,
+                         outline=7, shadow=True):
+    """어두운 외곽선을 두른 고대비 텍스트 줄을 그립니다."""
+    for line in lines:
+        while line and line[-1][0] == " ":
+            line = line[:-1]
+        if not line:
+            y += line_h
+            continue
+        runs = _runs(line)
+        total = sum(_run_w(draw, t, font, sw) for t, _ in runs)
+        if align == "center":
+            x = (box_x0 + box_x1) / 2 - total / 2
+        elif align == "right":
+            x = box_x1 - total
+        else:
+            x = box_x0
+        for t, col in runs:
+            fill = col if len(col) == 4 else (*col, 255)
+            if outline > 0:
+                if shadow:
+                    draw.text((x, y + max(4, outline // 2 + 2)), t, font=font,
+                              fill=(2, 5, 12, 200), stroke_width=outline,
+                              stroke_fill=(2, 5, 12, 200), anchor="la")
+                draw.text((x, y), t, font=font, fill=fill,
+                          stroke_width=outline, stroke_fill=(4, 8, 18, 240), anchor="la")
+            else:
+                draw.text((x, y), t, font=font, fill=fill, anchor="la")
+            x += _run_w(draw, t, font, sw)
+        y += line_h
+    return y
+
+
+def draw_block_outlined(draw, bank: FontBank, box, text, start, minimum, bold, align="center",
+                        valign="center", base=WHITE, hl=CYAN, line_spacing=1.14, max_lines=None,
+                        outline=7, shadow=True):
+    """이미지 위에 얹는 외곽선 텍스트 블록 (박스에 맞게 자동 축소)."""
+    x0, y0, x1, y1 = box
+    max_w = x1 - x0
+    max_h = y1 - y0
+    text = str(text or "")
+    size = start
+    sw = outline
+    while True:
+        font = bank.get(size, bold)
+        lines = wrap_rich(draw, text, font, max_w, base, hl, sw)
+        line_h = int(size * line_spacing)
+        total_h = line_h * len(lines)
+        too_many = (max_lines is not None and len(lines) > max_lines)
+        if (total_h <= max_h and not too_many) or size <= minimum:
+            break
+        size -= 2
+    if valign == "center":
+        y = y0 + max(0, (max_h - total_h) // 2)
+    elif valign == "bottom":
+        y = y1 - total_h
+    else:
+        y = y0
+    _draw_lines_outlined(draw, lines, x0, x1, y, font, sw, align, line_h, outline=outline, shadow=shadow)
+    return y + total_h, size
+
+
+def _frosted_card(canvas: Image.Image, box, radius=28, fill=(8, 15, 32, 180),
+                  outline=(70, 92, 138, 210), width=2) -> Image.Image:
+    """반투명 프로스티드(개인 유리) 카드를 캔버스에 합성해 돌려줍니다."""
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(layer).rounded_rectangle(box, radius=radius, fill=fill, outline=outline, width=width)
+    return Image.alpha_composite(canvas, layer)
+
+
+def _image_subtitle(canvas: Image.Image, bank: FontBank, caption: str,
+                    box=IMAGE_SUBTITLE_BOX, start=56, minimum=36, max_lines=2, outline=8) -> Image.Image:
+    if not caption:
+        return canvas
+    draw = ImageDraw.Draw(canvas)
+    draw_block_outlined(draw, bank, box, caption, start, minimum, True, align="center", valign="center",
+                        base=WHITE, hl=CYAN, line_spacing=1.14, max_lines=max_lines, outline=outline)
+    return canvas
+
+
+def _image_scrims(canvas: Image.Image) -> Image.Image:
+    """상단 ~28%, 하단 ~42% 부드러운 다크 그라데이션 스크림."""
+    top_h = int(round(H * 0.28))
+    bot_y = int(round(H * (1.0 - 0.42)))
+    col = Image.new("L", (1, H), 0)
+    cp = col.load()
+    for y in range(top_h):
+        t = y / max(1, top_h - 1)
+        cp[0, y] = int(238 * ((1.0 - t) ** 1.25))
+    bot_h = max(1, H - bot_y)
+    for y in range(bot_y, H):
+        t = (y - bot_y) / max(1, bot_h - 1)
+        s = t * t * (3.0 - 2.0 * t)
+        a = 244 * (0.35 * t + 0.65 * s)
+        if a > cp[0, y]:
+            cp[0, y] = int(a)
+    alpha = col.resize((W, H), Image.Resampling.BICUBIC)
+    scrim = Image.new("RGBA", (W, H), (4, 8, 20, 255))
+    scrim.putalpha(alpha)
+    return Image.alpha_composite(canvas, scrim)
+
+
+def _draw_footer_image(draw, bank: FontBank, idx: int, total: int):
+    draw.text((72, 1754), "매일 아침 30초 보안", font=bank.get(28, True), fill=(150, 165, 190),
+              anchor="lm", stroke_width=2, stroke_fill=(4, 8, 18))
+    draw.text((1008, 1754), f"{idx} / {total}", font=bank.get(30, True), fill=CYAN,
+              anchor="rm", stroke_width=2, stroke_fill=(4, 8, 18))
+    draw.rounded_rectangle([0, BAR_Y, W, BAR_Y + BAR_H], radius=BAR_H // 2, fill=(22, 34, 64, 220))
+
+
+def overlay_hook(canvas, draw, bank, sc, ctx):
+    eyebrow = sc.get("eyebrow", "오늘의 보안 비유")
+    draw_block_outlined(draw, bank, (120, 192, 960, 242), f"**{eyebrow}**", 34, 24, True,
+                        align="center", valign="center", base=CYAN, hl=CYAN, line_spacing=1.1,
+                        max_lines=1, outline=4, shadow=False)
+    draw_block_outlined(draw, bank, (56, 252, 1024, 470), sc.get("headline", ""), 94, 48, True,
+                        align="center", valign="center", base=WHITE, hl=CYAN, line_spacing=1.10,
+                        max_lines=2, outline=9)
+    if sc.get("sub"):
+        sub = sc["sub"]
+        size = 30
+        tw = text_w(draw, bank, sub, size, True)
+        pw = int(min(980, tw + 60))
+        x0 = 540 - pw // 2
+        canvas = _frosted_card(canvas, [x0, 1444, x0 + pw, 1504], radius=30,
+                               fill=(10, 22, 42, 195), outline=(34, 211, 238, 215), width=2)
+        draw = ImageDraw.Draw(canvas)
+        sub_size = size
+        while sub_size > 22 and text_w(draw, bank, sub, sub_size, True) > pw - 40:
+            sub_size -= 2
+        draw.text((540, 1474), sub, font=bank.get(sub_size, True), fill=CYAN, anchor="mm")
+    canvas = _image_subtitle(canvas, bank, sc.get("caption", ""), box=(56, 1530, 1024, 1716))
+    return canvas
+
+
+def overlay_analogy(canvas, draw, bank, sc, ctx):
+    draw_pill(draw, bank, 72, 200, 60, sc.get("label", "비유로 이해하기"), CYAN, CYAN_DARK,
+              size=30, pad_x=24, dot=True)
+    draw_block_outlined(draw, bank, (60, 282, 1020, 468), sc.get("headline", ""), 68, 44, True,
+                        align="left", valign="top", base=WHITE, hl=CYAN, line_spacing=1.14,
+                        max_lines=2, outline=8)
+
+    # 인용 카드 (로봇 아래 카운터 위에 살짝 떠 있는 프로스티드 카드)
+    y = 1118
+    qh = 188
+    canvas = _frosted_card(canvas, [62, y, 1018, y + qh], radius=32,
+                           fill=(8, 22, 38, 190), outline=(34, 211, 238, 230), width=3)
+    draw = ImageDraw.Draw(canvas)
+    draw.text((88, y - 10), "“", font=bank.get(110, True), fill=CYAN, anchor="la")
+    draw_block_outlined(draw, bank, (150, y + 22, 972, y + qh - 20), sc.get("quote", ""),
+                        46, 30, True, align="center", valign="center", base=WHITE, hl=YELLOW,
+                        line_spacing=1.16, max_lines=2, outline=4, shadow=False)
+    y += qh + 14
+
+    # 정상 / 실제 비교 행 (컴팩트)
+    for row in sc.get("rows", [])[:2]:
+        tone = row.get("tone", "ok")
+        chip_color = GREEN if tone == "ok" else RED
+        chip_bg = (10, 46, 32, 230) if tone == "ok" else (58, 20, 28, 230)
+        chip = row.get("chip", "")
+        chip_w = int(text_w(draw, bank, chip, 30, True) + 44)
+        text_x = 96 + chip_w + 24
+        avail = 988 - text_x
+        size = 32
+        while size > 24:
+            lines, lh = measure_lines(draw, bank, row.get("text", ""), size, True, avail,
+                                      hl=chip_color, base=WHITE, line_spacing=1.14)
+            if len(lines) <= 2:
+                break
+            size -= 2
+        lines, lh = measure_lines(draw, bank, row.get("text", ""), size, True, avail,
+                                  hl=chip_color, base=WHITE, line_spacing=1.14)
+        row_h = max(74, len(lines) * lh + 28)
+        canvas = _frosted_card(canvas, [72, y, 1008, y + row_h], radius=24,
+                               fill=(8, 15, 32, 180), outline=(70, 92, 138, 210), width=2)
+        draw = ImageDraw.Draw(canvas)
+        cy = y + row_h // 2
+        draw_pill(draw, bank, 96, cy - 26, 52, chip, chip_color, chip_bg, size=30, pad_x=22)
+        font = bank.get(size, True)
+        sw = stroke_for(size, True)
+        ty = y + (row_h - len(lines) * lh) // 2
+        draw_lines(draw, lines, text_x, 988, ty, font, sw, "left", lh)
+        y += row_h + 10
+
+    canvas = _image_subtitle(canvas, bank, sc.get("caption", ""), box=(56, 1546, 1024, 1716))
+    return canvas
+
+
+def overlay_punchline(canvas, draw, bank, sc, ctx):
+    draw_pill(draw, bank, 72, 200, 60, sc.get("label", "무슨 일이 일어난 걸까"), RED, RED_DARK,
+              size=30, pad_x=24, dot=True)
+    draw_block_outlined(draw, bank, (60, 282, 1020, 462), sc.get("headline", ""), 70, 44, True,
+                        align="left", valign="top", base=WHITE, hl=RED, line_spacing=1.14,
+                        max_lines=2, outline=8)
+
+    # 입력 → 명령 흐름 (컴팩트 스트립)
+    lb = sc.get("left_box") or {"tag": "사용자 입력", "code": "username"}
+    rb = sc.get("right_box") or {"tag": "서버 명령", "code": "os.system()"}
+    fy0, fy1 = 470, 558
+    canvas = _frosted_card(canvas, [72, fy0, 462, fy1], radius=20,
+                           fill=(10, 18, 38, 195), outline=(100, 130, 180, 225), width=2)
+    canvas = _frosted_card(canvas, [618, fy0, 1008, fy1], radius=20,
+                           fill=(38, 16, 24, 210), outline=(248, 113, 113, 240), width=2)
+    draw = ImageDraw.Draw(canvas)
+    draw.text((96, fy0 + 20), lb.get("tag", ""), font=bank.get(20, True), fill=SLATE, anchor="lm")
+    draw.text((96, fy0 + 56), lb.get("code", ""), font=bank.get(32, True), fill=WHITE, anchor="lm",
+              stroke_width=1, stroke_fill=WHITE)
+    draw.text((642, fy0 + 20), rb.get("tag", ""), font=bank.get(20, True), fill=RED, anchor="lm")
+    draw.text((642, fy0 + 56), rb.get("code", ""), font=bank.get(32, True), fill=RED, anchor="lm",
+              stroke_width=1, stroke_fill=RED)
+    draw.text((540, (fy0 + fy1) // 2 + 2), "→", font=bank.get(56, True), fill=CYAN, anchor="mm",
+              stroke_width=4, stroke_fill=(4, 8, 18))
+
+    # 핵심 포인트 (로봇 아래 컴팩트 프로스티드 카드)
+    pts = sc.get("points", [])[:2]
+    if pts:
+        size = 28
+        blocks = []
+        for pt in pts:
+            lines, lh = measure_lines(draw, bank, pt, size, True, 1014 - 108 - 26,
+                                      hl=CYAN, base=WHITE, line_spacing=1.14)
+            blocks.append((lines, lh))
+        inner_h = sum(len(b[0]) * b[1] for b in blocks) + 8 * (len(blocks) - 1)
+        card_top = 1428
+        card_h = inner_h + 30
+        canvas = _frosted_card(canvas, [66, card_top, 1014, card_top + card_h], radius=24,
+                               fill=(8, 15, 32, 190), outline=(70, 92, 138, 210), width=2)
+        draw = ImageDraw.Draw(canvas)
+        ty = card_top + 15
+        for lines, lh in blocks:
+            draw.ellipse([86, ty + lh // 2 - 5, 96, ty + lh // 2 + 5], fill=CYAN)
+            draw_lines(draw, lines, 108, 990, ty, bank.get(size, True),
+                       stroke_for(size, True), "left", lh)
+            ty += len(lines) * lh + 8
+
+    canvas = _image_subtitle(canvas, bank, sc.get("caption", ""), box=(56, 1570, 1024, 1714), start=48)
+    return canvas
+
+
+def overlay_cve(canvas, draw, bank, sc, ctx):
+    draw_pill(draw, bank, 72, 190, 58, sc.get("label", "실제 취약점"), RED, RED_DARK,
+              size=29, pad_x=22, dot=True)
+    draw_block_outlined(draw, bank, (66, 256, 1014, 332), sc.get("cve", ""), 62, 38, True,
+                        align="left", valign="center", base=WHITE, hl=CYAN, line_spacing=1.05,
+                        max_lines=1, outline=7)
+    if sc.get("product"):
+        draw_block_outlined(draw, bank, (66, 336, 1014, 380), sc.get("product", ""), 29, 22, True,
+                            align="left", valign="center", base=SLATE, hl=CYAN, line_spacing=1.1,
+                            max_lines=1, outline=4, shadow=False)
+
+    # CVSS 점수 (좌측 크게 + 등급 우측)
+    score_str = str(sc.get("score", "") or "")
+    sfont = bank.get(102, True)
+    draw.text((64, 388), score_str, font=sfont, fill=RED, stroke_width=5, stroke_fill=RED, anchor="la")
+    sw_num = float(draw.textlength(score_str, font=sfont)) + 12
+    rx = 64 + sw_num + 28
+    draw.text((rx, 396), "CVSS 3.1", font=bank.get(30, True), fill=WHITE, anchor="la",
+              stroke_width=3, stroke_fill=(4, 8, 18))
+    draw.text((rx, 438), "CRITICAL", font=bank.get(42, True), fill=RED, anchor="la",
+              stroke_width=3, stroke_fill=(4, 8, 18))
+
+    # 10칸 게이지
+    try:
+        score_val = max(0.0, min(10.0, float(score_str)))
+    except Exception:
+        score_val = 0.0
+    gx0, gx1, gy0, gy1 = 68, 1012, 512, 530
+    gap = 8
+    seg_w = (gx1 - gx0 - gap * 9) / 10.0
+    for i in range(10):
+        sx = gx0 + i * (seg_w + gap)
+        draw.rounded_rectangle([sx, gy0, sx + seg_w, gy1], radius=8, fill=(26, 40, 70, 220))
+        frac = max(0.0, min(1.0, score_val - i))
+        if frac > 0:
+            fw = max(12, seg_w * frac)
+            col = RED if frac >= 0.6 else (AMBER if frac >= 0.2 else YELLOW)
+            draw.rounded_rectangle([sx, gy0, sx + fw, gy1], radius=8, fill=col)
+
+    # 하단 컴팩트 프로스티드 CVE 카드 (로봇은 위에서 그대로 보임)
+    cy0, cy1 = 1470, 1712
+    canvas = _frosted_card(canvas, [60, cy0, 1020, cy1], radius=30,
+                           fill=(7, 15, 32, 210), outline=(248, 113, 113, 225), width=3)
+    draw = ImageDraw.Draw(canvas)
+    cap = sc.get("caption", "")
+    if cap:
+        draw.text((96, cy0 + 24), cap, font=bank.get(28, True), fill=CYAN, anchor="la")
+    draw_block(draw, bank, (96, cy0 + 64, 984, cy1 - 18), sc.get("plain", ""), 38, 24, True,
+               align="left", valign="center", base=WHITE, hl=CYAN, line_spacing=1.18, max_lines=3)
+    return canvas
+
+
+def overlay_action(canvas, draw, bank, sc, ctx):
+    draw_pill(draw, bank, 72, 200, 60, sc.get("label", "지금 이렇게 하세요"), GREEN, GREEN_DARK,
+              size=30, pad_x=24, dot=True)
+    draw_block_outlined(draw, bank, (60, 282, 1020, 440), sc.get("headline", ""), 66, 42, True,
+                        align="left", valign="top", base=WHITE, hl=RED, line_spacing=1.14,
+                        max_lines=2, outline=8)
+
+    y = 1464
+    for it in sc.get("items", [])[:3]:
+        size = 28
+        while size > 22:
+            lines, lh = measure_lines(draw, bank, it, size, True, 1008 - 146 - 24,
+                                      hl=CYAN, base=WHITE, line_spacing=1.12)
+            if len(lines) <= 1:
+                break
+            size -= 2
+        lines, lh = measure_lines(draw, bank, it, size, True, 1008 - 146 - 24,
+                                  hl=CYAN, base=WHITE, line_spacing=1.12)
+        row_h = max(46, len(lines) * lh + 14)
+        canvas = _frosted_card(canvas, [72, y, 1008, y + row_h], radius=20,
+                               fill=(8, 15, 32, 185), outline=(70, 92, 138, 205), width=2)
+        draw = ImageDraw.Draw(canvas)
+        bx, by, bs = 96, y + (row_h - 26) // 2, 26
+        draw.rounded_rectangle([bx, by, bx + bs, by + bs], radius=7, fill=(8, 34, 44, 240),
+                               outline=CYAN, width=3)
+        draw.line([(bx + 6, by + 13), (bx + 11, by + 19), (bx + 20, by + 8)], fill=CYAN, width=4,
+                  joint="curve")
+        font = bank.get(size, True)
+        sw = stroke_for(size, True)
+        ty = y + (row_h - len(lines) * lh) // 2
+        draw_lines(draw, lines, 146, 990, ty, font, sw, "left", lh)
+        y += row_h + 8
+
+    canvas = _image_subtitle(canvas, bank, sc.get("caption", ""), box=(56, 1626, 1024, 1718), start=46, minimum=32)
+    return canvas
+
+
+def overlay_outro(canvas, draw, bank, sc, ctx):
+    draw_block_outlined(draw, bank, (60, 232, 1020, 396), sc.get("headline", "매일 아침 **30초 보안**"),
+                        82, 52, True, align="center", valign="center", base=WHITE, hl=CYAN,
+                        line_spacing=1.12, max_lines=2, outline=8)
+    brand = sc.get("brand", "security_inform")
+    draw_block_outlined(draw, bank, (180, 404, 900, 470), f"**{brand}**", 46, 30, True,
+                        align="center", valign="center", base=CYAN, hl=CYAN, line_spacing=1.1,
+                        max_lines=1, outline=5, shadow=False)
+    if sc.get("line"):
+        draw_block_outlined(draw, bank, (80, 1464, 1000, 1542), sc["line"], 36, 26, True,
+                            align="center", valign="center", base=(205, 218, 238), hl=CYAN,
+                            line_spacing=1.14, max_lines=2, outline=5)
+    if sc.get("cta"):
+        cta = sc["cta"]
+        size = 42
+        while size > 30 and text_w(draw, bank, cta, size, True) + 96 > 920:
+            size -= 2
+        tw = text_w(draw, bank, cta, size, True)
+        pw = max(600, int(tw + 96))
+        x0 = 540 - pw // 2
+        draw.rounded_rectangle([x0, 1572, x0 + pw, 1668], radius=48, fill=CYAN)
+        draw.text((540, 1620), cta, font=bank.get(size, True), fill=(6, 20, 30), anchor="mm")
+    return canvas
+
+
+IMAGE_OVERLAYS = {
+    "hook": overlay_hook,
+    "analogy": overlay_analogy,
+    "punchline": overlay_punchline,
+    "cve": overlay_cve,
+    "action": overlay_action,
+    "outro": overlay_outro,
+}
+
+
+def make_image_overlay(scene: dict, idx: int, total: int, bank: FontBank, script: dict, out_png: Path) -> None:
+    """이미지 장면 위에 얹을 투명 PNG 오버레이(스크림+배지+자막)를 만듭니다."""
+    stype = scene.get("type", "hook")
+    if stype not in IMAGE_OVERLAYS:
+        stype = "hook"
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    canvas = _image_scrims(canvas)
+    draw = ImageDraw.Draw(canvas)
+    draw_header(canvas, draw, bank, script.get("badge", "오늘의 30초 보안"), script.get("severity", "high"),
+                script.get("severity_label"))
+    draw = ImageDraw.Draw(canvas)
+    canvas = IMAGE_OVERLAYS[stype](canvas, draw, bank, scene, {"idx": idx, "total": total, "script": script})
+    draw = ImageDraw.Draw(canvas)
+    _draw_footer_image(draw, bank, idx, total)
+    canvas.save(out_png, "PNG")
+
+
+def resolve_scene_image(scene: dict, script_path: Path | None) -> Path | None:
+    """장면의 "image" 경로를 shorts/ · 대본 JSON 폴더 · 저장소 루트 기준으로 찾습니다."""
+    rel = str(scene.get("image") or "").strip()
+    if not rel:
+        return None
+    p = Path(rel)
+    cands: list[Path] = []
+    if p.is_absolute():
+        cands.append(p)
+    else:
+        cands.append(SHORTS_DIR / rel)
+        if script_path is not None:
+            cands.append(script_path.parent / rel)
+        cands.append(REPO_ROOT / rel)
+    for c in cands:
+        if c.is_file():
+            return c
+    raise SystemExit("장면 이미지 파일을 찾을 수 없습니다: " + rel + " (확인한 위치: " + ", ".join(str(c) for c in cands) + ")")
+
+
+def compose_image_preview(bg_path: Path, overlay_path: Path, out_png: Path, zoom: float = 1.04) -> None:
+    """검토용 정지 프레임: 배경 이미지를 꽉 차게 크롭(+약간 확대)하고 오버레이를 합성합니다."""
+    bg = Image.open(bg_path).convert("RGB")
+    src_w, src_h = bg.size
+    scale = max(W / src_w, H / src_h) * zoom
+    nw, nh = int(round(src_w * scale)), int(round(src_h * scale))
+    bg = bg.resize((nw, nh), Image.Resampling.LANCZOS)
+    left = (nw - W) // 2
+    top = (nh - H) // 2
+    bg = bg.crop((left, top, left + W, top + H)).convert("RGBA")
+    ov = Image.open(overlay_path).convert("RGBA")
+    Image.alpha_composite(bg, ov).convert("RGB").save(out_png, "PNG")
+
+
+# ----------------------------------------------------------------------------
 # 대본 불러오기 + 브리핑 → 쇼츠 대본 자동 변환
 # ----------------------------------------------------------------------------
 def _shorten(text: str, n: int) -> str:
@@ -906,8 +1331,8 @@ def available_dates(script_dir: Path, briefing_dir: Path) -> list[str]:
     return sorted(dates)
 
 
-def load_script(args) -> tuple[dict, str]:
-    """returns (script, source_kind)"""
+def load_script(args) -> tuple[dict, str, Path | None]:
+    """returns (script, source_kind, script_path)"""
     script_dir = Path(args.script_dir) if args.script_dir else SHORTS_DIR / "data"
     briefing_dir = Path(args.briefing_dir) if args.briefing_dir else REPO_ROOT / "data"
 
@@ -920,7 +1345,7 @@ def load_script(args) -> tuple[dict, str]:
             item = max(data, key=_pick_score)
             data = build_script_from_briefing(p.stem, item)
         data.setdefault("date", p.stem)
-        return data, f"script:{p}"
+        return data, f"script:{p}", p
 
     date = args.date
     if not date:
@@ -928,7 +1353,7 @@ def load_script(args) -> tuple[dict, str]:
     # 1) 쇼츠 전용 대본
     cand = script_dir / f"{date}.json"
     if cand.is_file():
-        return json.loads(cand.read_text(encoding="utf-8")), f"shorts-script:{cand}"
+        return json.loads(cand.read_text(encoding="utf-8")), f"shorts-script:{cand}", cand
     # 2) 일일 브리핑 폴백
     brief = briefing_dir / f"{date}.json"
     if brief.is_file():
@@ -936,7 +1361,7 @@ def load_script(args) -> tuple[dict, str]:
         if isinstance(items, list) and items:
             item = max(items, key=_pick_score)
             log(f"쇼츠 대본 없음 → 브리핑에서 자동 선택: {item.get('title')} (id={item.get('id')})")
-            return build_script_from_briefing(date, item), f"briefing-auto:{brief}"
+            return build_script_from_briefing(date, item), f"briefing-auto:{brief}", brief
     # 3) 요청 날짜에 아무것도 없으면: 가장 최근 사용 가능한 날짜
     if args.date:
         raise SystemExit(f"{date} 에 해당하는 대본/브리핑 파일이 없습니다: {script_dir}, {briefing_dir}")
@@ -947,11 +1372,11 @@ def load_script(args) -> tuple[dict, str]:
     log(f"{date} 파일이 없어 가장 최근 날짜 사용: {latest}")
     cand = script_dir / f"{latest}.json"
     if cand.is_file():
-        return json.loads(cand.read_text(encoding="utf-8")), f"shorts-script:{cand}"
+        return json.loads(cand.read_text(encoding="utf-8")), f"shorts-script:{cand}", cand
     brief = briefing_dir / f"{latest}.json"
     items = json.loads(brief.read_text(encoding="utf-8"))
     item = max(items, key=_pick_score)
-    return build_script_from_briefing(latest, item), f"briefing-auto:{brief}"
+    return build_script_from_briefing(latest, item), f"briefing-auto:{brief}", brief
 
 
 def normalize_script(script: dict) -> dict:
@@ -1077,21 +1502,68 @@ def build_timeline(scenes: list[dict], audio_path: Path | None, voice: str, rate
 # ----------------------------------------------------------------------------
 # ffmpeg 영상 합성
 # ----------------------------------------------------------------------------
-def assemble_video(slide_pngs: list[Path], bar_png: Path, audio_wav: Path, durations: list[float],
-                   out_mp4: Path) -> None:
+def _render_image_clip(spec: dict, out_clip: Path) -> None:
+    """이미지 장면 1개를 켄번즈 줌 + 오버레이 합성으로 중간 mp4 로 렌더링합니다.
+    (장면을 하나씩 순차 렌더링해 메모리 사용을 낮추고, concat 부담을 줄입니다.)"""
+    dur = spec["duration"]
+    frames = max(2, int(round(dur * FPS)))
+    if spec.get("zoom_in", True):
+        z0, z1 = 1.0, 1.0 + IMAGE_ZOOM
+    else:
+        z0, z1 = 1.0 + IMAGE_ZOOM, 1.0
+    denom = max(1, frames - 1)
+    zexpr = f"{z0:.4f}{z1 - z0:+.4f}*on/{denom}"
+    filt = (
+        f"[0:v]scale={W * 2}:{H * 2}:flags=lanczos,setsar=1,"
+        f"zoompan=z='{zexpr}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':"
+        f"d={frames}:s={W}x{H}:fps={FPS},format=rgba[bg];"
+        f"[1:v]fps={FPS},format=rgba,setsar=1[ov];"
+        f"[bg][ov]overlay=0:0:format=rgb,fade=t=in:st=0:d=0.12,format=yuv420p[v]"
+    )
+    run([
+        "ffmpeg", "-y", "-loglevel", "error", "-threads", "2",
+        "-i", str(spec["image"]),
+        "-loop", "1", "-framerate", str(FPS), "-t", f"{dur:.3f}", "-i", str(spec["overlay"]),
+        "-filter_complex", filt, "-map", "[v]",
+        "-t", f"{frames / FPS:.3f}",
+        "-c:v", "libx264", "-preset", "fast", "-crf", "14",
+        "-pix_fmt", "yuv420p", "-r", str(FPS),
+        str(out_clip),
+    ])
+
+
+def assemble_video(scene_specs: list[dict], bar_png: Path, audio_wav: Path, durations: list[float],
+                   out_mp4: Path, work_dir: Path) -> None:
     total = sum(durations)
+    # 1) 이미지 장면은 먼저 하나씩 클립으로 렌더 (메모리 절약)
+    scene_inputs: list[tuple[str, Path]] = []
+    for k, spec in enumerate(scene_specs):
+        if spec["kind"] == "image":
+            clip = work_dir / f"clip_{k:02d}.mp4"
+            _render_image_clip(spec, clip)
+            log(f"이미지 장면 클립 {k + 1}/{len(scene_specs)} 렌더 완료 ({clip.name})")
+            scene_inputs.append(("clip", clip))
+        else:
+            scene_inputs.append(("slide", spec["slide"]))
+
+    # 2) 장면 클립/슬라이드 + 진행바 + 음성 합성
     cmd = ["ffmpeg", "-y", "-loglevel", "error"]
-    for png, dur in zip(slide_pngs, durations):
-        cmd += ["-loop", "1", "-framerate", str(FPS), "-t", f"{dur:.3f}", "-i", str(png)]
-    n = len(slide_pngs)
+    for k, (kind, p) in enumerate(scene_inputs):
+        if kind == "clip":
+            cmd += ["-i", str(p)]
+        else:
+            cmd += ["-loop", "1", "-framerate", str(FPS), "-t", f"{scene_specs[k]['duration']:.3f}", "-i", str(p)]
+    n = len(scene_inputs)
+    bar_i = n
     cmd += ["-loop", "1", "-framerate", str(FPS), "-i", str(bar_png)]
+    audio_i = n + 1
     cmd += ["-i", str(audio_wav)]
 
     parts = []
     for i in range(n):
         parts.append(f"[{i}:v]fps={FPS},scale={W}:{H}:flags=lanczos,setsar=1,format=rgb24[v{i}]")
     parts.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[base]")
-    parts.append(f"[{n}:v]format=rgba,scale={W}:{BAR_H}:flags=lanczos[bar]")
+    parts.append(f"[{bar_i}:v]format=rgba,scale={W}:{BAR_H}:flags=lanczos[bar]")
     parts.append(
         f"[base][bar]overlay=x='-W+W*min(1,t/{total:.3f})':y={BAR_Y}:eval=frame,"
         f"fade=t=in:st=0:d=0.18,format=yuv420p[vout]"
@@ -1100,7 +1572,7 @@ def assemble_video(slide_pngs: list[Path], bar_png: Path, audio_wav: Path, durat
 
     cmd += [
         "-filter_complex", filt,
-        "-map", "[vout]", "-map", f"{n + 1}:a",
+        "-map", "[vout]", "-map", f"{audio_i}:a",
         "-t", f"{total:.3f}",
         "-c:v", "libx264", "-preset", "medium", "-crf", "19",
         "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p", "-r", str(FPS),
@@ -1125,7 +1597,7 @@ def main() -> int:
     ap.add_argument("--out-dir", default=str(SHORTS_DIR / "out"), help="출력 폴더 (기본 shorts/out)")
     ap.add_argument("--out", default=None, help="최종 mp4 경로 직접 지정 (out-dir 보다 우선)")
     ap.add_argument("--voice", default="ko-KR-InJoonNeural", help="edge-tts 목소리 (기본 ko-KR-InJoonNeural)")
-    ap.add_argument("--rate", default="+0%", help="말하기 속도 (예: +8%%)")
+    ap.add_argument("--rate", default=DEFAULT_RATE, help="말하기 속도 (기본 +14%%, 예: +8%%)")
     ap.add_argument("--pitch", default="+0Hz", help="음높이 (예: +0Hz)")
     ap.add_argument("--audio", default=None, help="edge-tts 대신 사용할 나레이션 음성 파일 (mp3/wav)")
     ap.add_argument("--font", default=None, help="한글 폰트 파일 경로")
@@ -1143,7 +1615,7 @@ def main() -> int:
     log(f"한글 폰트: {font_path} (index={font_index})")
     bank = FontBank(font_path, font_index)
 
-    script, source_kind = load_script(args)
+    script, source_kind, script_path = load_script(args)
     script = normalize_script(script)
     scenes = script["scenes"]
     date = script.get("date") or args.date or datetime.now(KST).strftime("%Y-%m-%d")
@@ -1165,16 +1637,29 @@ def main() -> int:
         return 2
     durations, full_wav = build_timeline(scenes, audio_arg, args.voice, args.rate, args.pitch, work_dir)
 
-    # 2) 슬라이드 PNG 렌더링
-    slide_pngs: list[Path] = []
+    # 2) 슬라이드 / 이미지 오버레이 렌더링
+    scene_specs: list[dict] = []
+    zoom_flip = 0
     for i, sc in enumerate(scenes, start=1):
-        png = work_dir / f"slide_{i:02d}.png"
-        render_slide(sc, i, len(scenes), bank, script, png)
-        slide_pngs.append(png)
-        log(f"슬라이드 {i}/{len(scenes)} ({sc.get('type')}) 완료")
-    # 검토용 프레임도 out-dir/frames 에 복사
-    for i, png in enumerate(slide_pngs, start=1):
-        shutil.copyfile(png, frames_dir / f"slide_{i:02d}.png")
+        img_path = resolve_scene_image(sc, script_path)
+        dur = durations[i - 1]
+        if img_path is not None:
+            ov_png = work_dir / f"overlay_{i:02d}.png"
+            make_image_overlay(sc, i, len(scenes), bank, script, ov_png)
+            zoom_in = (zoom_flip % 2 == 0)
+            zoom_flip += 1
+            scene_specs.append({"kind": "image", "image": img_path, "overlay": ov_png,
+                                "duration": dur, "zoom_in": zoom_in})
+            preview_png = frames_dir / f"slide_{i:02d}.png"
+            compose_image_preview(img_path, ov_png, preview_png, zoom=1.04)
+            log(f"장면 {i}/{len(scenes)} ({sc.get('type')}) 이미지+오버레이 완료 "
+                f"({img_path.name}, zoom {'in' if zoom_in else 'out'})")
+        else:
+            png = work_dir / f"slide_{i:02d}.png"
+            render_slide(sc, i, len(scenes), bank, script, png)
+            scene_specs.append({"kind": "slide", "slide": png, "duration": dur})
+            shutil.copyfile(png, frames_dir / f"slide_{i:02d}.png")
+            log(f"슬라이드 {i}/{len(scenes)} ({sc.get('type')}) 완료")
 
     bar_png = work_dir / "progress_bar.png"
     make_progress_bar().save(bar_png)
@@ -1182,7 +1667,7 @@ def main() -> int:
     # 3) mp4 합성
     out_mp4 = Path(args.out) if args.out else out_dir / "short.mp4"
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
-    assemble_video(slide_pngs, bar_png, full_wav, durations, out_mp4)
+    assemble_video(scene_specs, bar_png, full_wav, durations, out_mp4, work_dir)
 
     # 4) 검증 + metadata.json
     res = subprocess.run(
