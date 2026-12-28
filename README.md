@@ -3,8 +3,10 @@
 매일 아침 새로 공개되거나 주목받은 **보안 취약점 브리핑**을 정리해 쌓아가는 정적 아카이브 블로그입니다.
 
 - **사이트**: https://pyeon-pyeon.github.io/security_inform/
+- **저장소**: https://github.com/pyeon-pyeon/security_inform
 - **출처**: KISA 보호나라 · CISA KEV · NVD
-- **방식**: 순수 정적 HTML/CSS/JS (빌드 과정 없음) → GitHub Pages가 `main` 브랜치 루트에서 그대로 서빙
+- **방식**: 순수 정적 HTML/CSS/JS (빌드 과정 없음) → GitHub Pages(레거시 빌드)가 `gh-pages` 브랜치 루트를 그대로 서빙
+  - `main`과 `gh-pages`는 항상 같은 내용으로 유지합니다. (`gh-pages`는 `main`의 미러)
 
 ## 주요 기능
 
@@ -73,16 +75,26 @@
 ## 새 브리핑 추가하기 (매일 아침 자동 업데이트용)
 
 1. 해당 날짜 브리핑을 `data/YYYY-MM-DD.json` 파일로 저장합니다. (하루치 항목들의 JSON 배열, 위 스키마)
-2. `data/index.json` 맨 앞에 새 날짜를 추가합니다. (이미 있으면 중복 추가하지 않음)
-3. `main` 브랜치에 커밋·푸시하면 1~2분 안에 GitHub Pages에 자동 반영됩니다.
+2. `data/index.json` 맨 앞에 새 날짜를 추가합니다. (이미 있으면 중복 추가하지 않음, 최신순 유지)
+3. `main`에 커밋·푸시한 뒤, `gh-pages` 브랜치도 `main`과 같게 맞춰 푸시하면 1~2분 안에 GitHub Pages에 자동 반영됩니다.
 
 ```bash
+cd repos/security_inform
+git pull origin main
 git add data/YYYY-MM-DD.json data/index.json
 git commit -m "data: add YYYY-MM-DD briefing"
 git push origin main
+git push origin main:gh-pages --force   # Pages가 서빙하는 브랜치 미러 동기화
 ```
 
 > `index.json`은 날짜만 관리하고, 카드 정렬은 페이지가 `index.json`의 순서를 그대로 따릅니다.
+> 사이트는 `fetch('./data/index.json')` 후 각 날짜 JSON을 병렬로 읽으므로, 날짜 파일을 추가하고 `index.json`만 갱신하면 별도 빌드 없이 바로 반영됩니다.
+
+### 참고: GitHub Pages 설정
+
+- Pages 소스: `gh-pages` 브랜치 / 루트(`/`) — 레거시 빌드(`build_type: legacy`), HTTPS 적용
+- `.nojekyll`이 루트에 있어 Jekyll 변환 없이 정적 파일을 그대로 서빙합니다.
+- Pickle GitHub 앱 토큰에는 `pages:write` 권한이 없어 Pages 설정 변경 API는 호출할 수 없습니다. 소스를 `main`으로 바꾸려면 저장소 Settings → Pages에서 직접 변경하면 되고, 그 뒤에는 `gh-pages` 미러 푸시가 필요 없어집니다.
 
 ## 라이선스 / 출처
 
