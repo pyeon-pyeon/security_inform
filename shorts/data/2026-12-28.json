@@ -1,0 +1,105 @@
+{
+  "date": "2026-12-28",
+  "source_id": "2026-12-28-brook-web-cmd-injection",
+  "source_url": "https://www.thehackerwire.com/cve-2026-160555-brook-web-unauthenticated-os-command-injection-enables/",
+  "severity": "high",
+  "severity_label": "높음",
+  "badge": "오늘의 30초 보안",
+  "scenes": [
+    {
+      "type": "hook",
+      "eyebrow": "오늘의 보안 비유",
+      "headline": "카페 이름 적는 칸에\n‘**금고 열어 줘**’라고\n하면?",
+      "sub": "오늘 공개된 brook-web 취약점입니다",
+      "caption": "카페 이름 칸에 '금고 열어 줘'라고 하면?",
+      "narration": "카페 이름 적는 칸에, 금고 열어 줘, 라고 적으면 어떨까요?"
+    },
+    {
+      "type": "analogy",
+      "label": "비유로 이해하기",
+      "headline": "컵에 적을 닉네임으로\n이렇게 말했어요",
+      "quote": "민수. 그리고 옆에\n금고 좀 열어 줘.",
+      "rows": [
+        {
+          "chip": "정상",
+          "tone": "ok",
+          "text": "컵에 적힌 이름만 보고,\n이름표로만 씁니다"
+        },
+        {
+          "chip": "실제",
+          "tone": "bad",
+          "text": "바리스타가 앞뒤를 구분하지 않고,\n**진짜 금고를 열어 버렸습니다**"
+        }
+      ],
+      "caption": "바리스타가 진짜 금고를 열어 버렸다",
+      "narration": "민수, 그리고 옆에 금고 좀 열어 줘, 라고 적었더니, 바리스타가 진짜 금고를 열어 버렸어요."
+    },
+    {
+      "type": "punchline",
+      "label": "무슨 일이 일어난 걸까",
+      "headline": "아이디 칸에 적은 글자를\n서버가 **명령으로 착각**했습니다",
+      "left_box": {
+        "tag": "사용자 입력",
+        "code": "username"
+      },
+      "right_box": {
+        "tag": "서버 명령",
+        "code": "os.system()"
+      },
+      "points": [
+        "username 칸에 들어온 글자를 **검사 없이** 서버 명령에 그대로 이어 붙임",
+        "로그인조차 필요 없음 — **누구나 원격에서** 명령 실행 가능"
+      ],
+      "caption": "아이디 글자가 그대로 서버 명령이 됐다",
+      "narration": "브룩웹은 아이디 칸에 적은 글자를 검사 없이, 서버 명령에 그대로 이어 붙여, 로그인도 없이 실행합니다."
+    },
+    {
+      "type": "cve",
+      "label": "실제 취약점",
+      "cve": "CVE-2026-160555",
+      "product": "Ccapton brook-web 1.1 이하",
+      "score": "9.8",
+      "score_label": "CVSS 3.1 · CRITICAL",
+      "plain": "/api/addport 의 **username** 값을 정제 없이 **os.system()** 에 그대로 전달 (CWE-78)",
+      "caption": "CVE-2026-160555 · CVSS 9.8",
+      "narration": "씨브이이, 이공이육, 일육공오오오. 씨브이에스에스 9.8. 애드포트가 아이디 값을 그대로 명령으로 실행합니다."
+    },
+    {
+      "type": "action",
+      "label": "지금 이렇게 하세요",
+      "headline": "공식 패치는 **아직 없습니다**",
+      "items": [
+        "brook-web 관리 포트의\n**외부 접근을 차단**",
+        "VPN·내부망에서만 접속",
+        "불필요하면 사용을 중단하고\n**대체 도구 검토**"
+      ],
+      "caption": "관리 포트 외부 차단 · VPN·내부망만",
+      "narration": "아직 패치가 없어요. 관리 포트를 외부에서 막고, 브이피엔이나 내부망에서만 쓰세요."
+    },
+    {
+      "type": "outro",
+      "headline": "매일 아침 **30초 보안**",
+      "brand": "security_inform",
+      "line": "매일 아침, 쉬운 비유로 1분 보안!",
+      "cta": "팔로우하고 매일 받아보세요",
+      "caption": "",
+      "narration": "매일 아침, 쉬운 비유로 1분 보안."
+    }
+  ],
+  "metadata": {
+    "title": "카페 이름 칸에 '금고 열어 줘'라고 말하면? | brook-web CVE-2026-160555 #Shorts",
+    "description": "카페 닉네임 칸에 '민수. 그리고 옆에 금고 좀 열어 줘'라고 적었더니, 바리스타가 진짜 금고를 열어 버렸다면? 오늘 공개된 brook-web 비인증 OS 명령어 주입 취약점(CVE-2026-160555, CVSS 9.8)을 30초 비유로 정리했습니다.\n\n⚠️ 아직 공식 패치가 확인되지 않았습니다. brook-web 관리 포트의 외부 접근을 차단하고 VPN·내부망에서만 사용하세요.\n\n📌 출처: https://www.thehackerwire.com/cve-2026-160555-brook-web-unauthenticated-os-command-injection-enables/\n🛡️ 매일 아침 30초 보안 · security_inform\n\n#Shorts #보안 #취약점 #CVE #brook-web #해킹 #IT상식",
+    "tags": [
+      "보안",
+      "해킹",
+      "취약점",
+      "CVE",
+      "brook-web",
+      "명령어주입",
+      "IT상식",
+      "Shorts"
+    ],
+    "categoryId": "28",
+    "privacyStatus": "private"
+  }
+}

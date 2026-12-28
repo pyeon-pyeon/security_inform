@@ -1,0 +1,87 @@
+name: "🎬 Daily Short — build & upload"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# security_inform 데일리 Shorts 자동 제작·업로드 워크플로우
+#   · workflow_dispatch : GitHub Actions 탭에서 수동 실행 (날짜 입력 가능)
+#   · push              : shorts/data/*.json 대본을 올리면 자동 실행
+#   · schedule          : 매일 아침 8시(KST) 자동 실행 (아래 주석 해제 시)
+# 업로드는 기본 '비공개(private)' 로 되며, 영상 MP4 는 Secrets 가 없어도 아티팩트로 저장됩니다.
+# ─────────────────────────────────────────────────────────────────────────────
+
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "대본 날짜 (YYYY-MM-DD, 비워두면 오늘 날짜 → 없으면 최신 대본)"
+        required: false
+        default: ""
+  push:
+    paths:
+      - "shorts/data/**.json"
+      - "shorts/scripts/**.py"
+      - "shorts/requirements.txt"
+      - ".github/workflows/build-short.yml"
+  # 매일 아침 8시(KST = 23:00 UTC) 자동 실행을 원하면 아래 두 줄의 주석을 지우세요.
+  # schedule:
+  #   - cron: "0 23 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-short
+  cancel-in-progress: false
+
+jobs:
+  build-short:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: shorts/requirements.txt
+
+      - name: Install ffmpeg + Korean fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk fontconfig
+          fc-cache -f
+          fc-list | grep -i -E "Noto Sans CJK|Nanum" | head -5 || true
+
+      - name: Install Python packages
+        run: pip install -r shorts/requirements.txt
+
+      - name: Render Short (1080x1920 mp4 + metadata.json)
+        env:
+          SHORT_DATE: ${{ github.event.inputs.date }}
+        run: |
+          if [ -n "$SHORT_DATE" ]; then
+            python shorts/scripts/render_short.py --date "$SHORT_DATE" --out-dir shorts/out
+          else
+            python shorts/scripts/render_short.py --out-dir shorts/out
+          fi
+
+      - name: Upload MP4 artifact (always saved, even without YouTube secrets)
+        uses: actions/upload-artifact@v4
+        with:
+          name: short-${{ github.run_number }}
+          path: |
+            shorts/out/short.mp4
+            shorts/out/metadata.json
+            shorts/out/frames/*.png
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload to YouTube (private by default; skipped safely if secrets missing)
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_PRIVACY_STATUS: ${{ vars.YT_PRIVACY_STATUS }}
+        run: |
+          python shorts/scripts/upload_youtube.py --video shorts/out/short.mp4 --metadata shorts/out/metadata.json
